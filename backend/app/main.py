@@ -8,8 +8,11 @@ from app.core.config import settings
 from app.core.database import get_db, engine, Base
 import app.models  # Ensure all SQLAlchemy models are registered
 
+from app.api.router import api_router
+
 # Initialize database schemas
 Base.metadata.create_all(bind=engine)
+
 
 app = FastAPI(
     title=settings.APP_NAME,
@@ -57,3 +60,9 @@ def api_v1_health_check(db: Session = Depends(get_db)):
     Versioned API health check.
     """
     return health_check(db)
+
+
+# Mount routers: supports both /api/v1/... and /api/... routes
+app.include_router(api_router, prefix=settings.API_V1_PREFIX)
+app.include_router(api_router, prefix="/api")
+

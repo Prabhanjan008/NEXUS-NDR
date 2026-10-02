@@ -1,6 +1,6 @@
 from datetime import datetime
 from typing import List, Optional
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, ConfigDict
 
 
 class ModelConfigResponse(BaseModel):
@@ -15,10 +15,10 @@ class ModelConfigResponse(BaseModel):
     feature_list: List[str]
     is_active: bool
 
-    class Config:
-        from_attributes = True
+    model_config = ConfigDict(from_attributes=True)
 
 
 class ModelSettingsUpdate(BaseModel):
     sensitivity_threshold: Optional[float] = Field(None, ge=0.1, le=0.99, description="Decision threshold for alert generation")
     contamination_rate: Optional[float] = Field(None, ge=0.001, le=0.2, description="Expected ratio of outliers in baseline")
+

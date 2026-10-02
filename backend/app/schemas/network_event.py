@@ -1,6 +1,6 @@
 from datetime import datetime
 from typing import Optional
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, ConfigDict
 
 
 class NetworkEventBase(BaseModel):
@@ -12,6 +12,9 @@ class NetworkEventBase(BaseModel):
     packet_count: int = Field(..., ge=0)
     byte_count: int = Field(..., ge=0)
     duration_ms: float = Field(..., ge=0.0)
+    packets_per_sec: float = 0.0
+    bytes_per_sec: float = 0.0
+    traffic_scope: str = "INTERNAL"
     is_external: bool = False
 
 
@@ -25,9 +28,18 @@ class NetworkEventResponse(NetworkEventBase):
     timestamp: datetime
     source_device_id: str
 
-    class Config:
-        from_attributes = True
+    model_config = ConfigDict(from_attributes=True)
+
+
+
+class PaginatedEventsResponse(BaseModel):
+    total: int
+    page: int
+    limit: int
+    total_pages: int
+    items: list[NetworkEventResponse]
 
 
 class BatchIngestRequest(BaseModel):
     events: list[NetworkEventCreate]
+

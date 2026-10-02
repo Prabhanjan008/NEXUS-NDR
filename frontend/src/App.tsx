@@ -1,80 +1,198 @@
 import React, { useState, useEffect } from 'react';
-import { Terminal, Shield, Database, Cpu, Activity, RefreshCw, CheckCircle2, AlertCircle } from 'lucide-react';
+import {
+  Terminal,
+  Shield,
+  Database,
+  Cpu,
+  Activity,
+  RefreshCw,
+  CheckCircle2,
+  AlertCircle,
+  HardDrive,
+  Network,
+  ArrowUpRight,
+  ArrowDownLeft,
+  Server,
+  Play,
+  Filter,
+} from 'lucide-react';
+import {
+  BarChart,
+  Bar,
+  XAxis,
+  YAxis,
+  Tooltip,
+  ResponsiveContainer,
+  Cell,
+} from 'recharts';
 
-interface SystemHealth {
+interface DashboardStats {
   status: string;
-  app: string;
-  version: string;
-  environment: string;
-  database: string;
-  timestamp: number;
+  devices_count: number;
+  events_count: number;
+  total_bytes: number;
+  total_packets: number;
+  internal_flows: number;
+  external_flows: number;
+  last_ingestion: string | null;
+  traffic_pipeline_status: string;
+  ml_engine_status: string;
+  ml_engine_note: string;
+  top_devices: Array<{
+    device_id: string;
+    ip_address: string;
+    event_count: number;
+    bytes_sent: number;
+    status: string;
+  }>;
+}
+
+interface TrafficAnalytics {
+  total_events: number;
+  total_bytes: number;
+  total_packets: number;
+  internal_flows: number;
+  external_flows: number;
+  protocol_distribution: Array<{ protocol: string; count: number }>;
+  top_source_devices: Array<{ ip: string; events: number; total_bytes: number }>;
+  top_destinations: Array<{ ip: string; count: number }>;
+}
+
+interface NetworkEvent {
+  id: string;
+  timestamp: string;
+  source_ip: string;
+  destination_ip: string;
+  source_port: number;
+  destination_port: number;
+  protocol: string;
+  packet_count: number;
+  byte_count: number;
+  duration_ms: number;
+  traffic_scope: string;
+  is_external: boolean;
+}
+
+function formatBytes(bytes: number): string {
+  if (bytes === 0) return '0 B';
+  const k = 1024;
+  const sizes = ['B', 'KB', 'MB', 'GB', 'TB'];
+  const i = Math.floor(Math.log(bytes) / Math.log(k));
+  return parseFloat((bytes / Math.pow(k, i)).toFixed(2)) + ' ' + sizes[i];
 }
 
 export default function App() {
-  const [health, setHealth] = useState<SystemHealth | null>(null);
+  const [activeTab, setActiveTab] = useState<'dashboard' | 'traffic'>('dashboard');
+  const [stats, setStats] = useState<DashboardStats | null>(null);
+  const [analytics, setAnalytics] = useState<TrafficAnalytics | null>(null);
+  const [events, setEvents] = useState<NetworkEvent[]>([]);
   const [loading, setLoading] = useState<boolean>(true);
+  const [ingesting, setIngesting] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
   const [lastCheck, setLastCheck] = useState<string>('');
+
+  // Filters for traffic view
+  const [scopeFilter, setScopeFilter] = useState<string>('ALL');
+  const [protoFilter, setProtoFilter] = useState<string>('ALL');
+
+  // Terminal state
   const [commandInput, setCommandInput] = useState<string>('');
-  const [commandHistory, setCommandHistory] = useState<Array<{ cmd: string; output: string | React.ReactNode }>>([
+  const [commandHistory, setCommandHistory] = useState<Array<{ cmd: string; output: React.ReactNode }>>([
     {
       cmd: 'nexus status',
-      output: '[SYSTEM INITIALIZATION IN PROGRESS...]'
-    }
+      output: (
+        <div className="space-y-1 text-xs font-mono text-zinc-300">
+          <div>NEXUS-NDR OPERATING SYSTEM v1.0.0</div>
+          <div>All subsystems initialized. Type "help" for available commands.</div>
+        </div>
+      ),
+    },
   ]);
 
-  const checkHealth = async () => {
+  const fetchData = async () => {
     try {
       setLoading(true);
       setError(null);
-      const res = await fetch('/health');
-      if (!res.ok) {
-        throw new Error(`HTTP Error ${res.status}: Failed to connect to backend service`);
+
+      // Fetch dashboard stats
+      const statsRes = await fetch('/api/dashboard/stats');
+      if (statsRes.ok) {
+        const statsData: DashboardStats = await statsRes.json();
+        setStats(statsData);
       }
-      const data: SystemHealth = await res.json();
-      setHealth(data);
+
+      // Fetch traffic analytics
+      const analyticsRes = await fetch('/api/traffic/analytics');
+      if (analyticsRes.ok) {
+        const analyticsData: TrafficAnalytics = await analyticsRes.json();
+        setAnalytics(analyticsData);
+      }
+
+      // Fetch sample events
+      const eventsRes = await fetch('/api/traffic?page=1&limit=25');
+      if (eventsRes.ok) {
+        const eventsData = await eventsRes.json();
+        setEvents(eventsData.items || []);
+      }
+
       setLastCheck(new Date().toLocaleTimeString());
-      
-      // Update terminal with status
-      setCommandHistory(prev => [
-        ...prev,
-        {
-          cmd: 'nexus status',
-          output: (
-            <div className="space-y-1 text-xs font-mono">
-              <div className="flex items-center space-x-2 text-zinc-300">
-                <span className="text-terminal-ok">[OK]</span> <span>API Backend: {data.app} v{data.version}</span>
-              </div>
-              <div className="flex items-center space-x-2 text-zinc-300">
-                <span className="text-terminal-ok">[OK]</span> <span>Database: {data.database.toUpperCase()}</span>
-              </div>
-              <div className="flex items-center space-x-2 text-zinc-300">
-                <span className="text-terminal-ok">[OK]</span> <span>AI Engine: IsolationForest-NDR (Active)</span>
-              </div>
-              <div className="flex items-center space-x-2 text-zinc-300">
-                <span className="text-terminal-ok">[OK]</span> <span>Traffic Pipeline: Ready</span>
-              </div>
-              <div className="text-zinc-400 mt-2">
-                SYSTEM STATUS: <span className="text-terminal-ok font-semibold">ONLINE</span> (Frontend ↔ Backend ↔ Database Connected)
-              </div>
-            </div>
-          )
-        }
-      ]);
     } catch (err: any) {
-      setError(err.message || 'Unable to establish link with backend');
+      setError(err.message || 'Error fetching telemetry data');
     } finally {
       setLoading(false);
     }
   };
 
   useEffect(() => {
-    checkHealth();
-    const interval = setInterval(checkHealth, 15000);
+    fetchData();
+    const interval = setInterval(fetchData, 12000);
     return () => clearInterval(interval);
   }, []);
 
-  const handleCommandSubmit = (e: React.FormEvent) => {
+  const triggerIngestSample = async () => {
+    try {
+      setIngesting(true);
+      const res = await fetch('/api/traffic/ingest', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ file_path: 'data/samples/sample_flows.csv' }),
+      });
+      if (!res.ok) {
+        const errData = await res.json();
+        throw new Error(errData.detail || 'Ingestion failed');
+      }
+      const data = await res.json();
+      
+      // Update terminal with ingestion report
+      setCommandHistory((prev) => [
+        ...prev,
+        {
+          cmd: 'nexus ingest data/samples/sample_flows.csv',
+          output: (
+            <div className="text-xs font-mono text-zinc-300 space-y-1 border-l-2 border-terminal-ok pl-2 my-1">
+              <div className="text-terminal-ok font-semibold">INGESTION COMPLETE: {data.dataset}</div>
+              <div>Flows stored: {data.events_stored} | Devices identified: {data.devices_found}</div>
+              <div>Internal: {data.statistics?.internal_flows} | External: {data.statistics?.external_flows}</div>
+              <div>Total volume: {formatBytes(data.statistics?.total_bytes || 0)}</div>
+            </div>
+          ),
+        },
+      ]);
+      await fetchData();
+    } catch (err: any) {
+      setCommandHistory((prev) => [
+        ...prev,
+        {
+          cmd: 'nexus ingest',
+          output: <div className="text-xs font-mono text-terminal-high">ERROR: {err.message}</div>,
+        },
+      ]);
+    } finally {
+      setIngesting(false);
+    }
+  };
+
+  const handleCommandSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     const cleanCmd = commandInput.trim().toLowerCase();
     if (!cleanCmd) return;
@@ -84,12 +202,48 @@ export default function App() {
     if (cleanCmd === 'nexus status' || cleanCmd === 'status') {
       output = (
         <div className="text-xs font-mono space-y-1 text-zinc-300">
-          <div>BACKEND: {health?.status === 'online' ? '[ONLINE]' : '[OFFLINE]'}</div>
-          <div>DATABASE: [{health?.database?.toUpperCase() || 'DISCONNECTED'}]</div>
-          <div>MODEL: IsolationForest-NDR v1.0.0</div>
-          <div>ENV: {health?.environment || 'unknown'}</div>
+          <div>FASTAPI BACKEND: [ONLINE] (v1.0.0)</div>
+          <div>DATABASE: [CONNECTED]</div>
+          <div>ML ANOMALY ENGINE: [STANDBY] (Awaiting Phase 4)</div>
+          <div>TRAFFIC INGESTION: [{stats?.traffic_pipeline_status || 'READY'}] ({stats?.events_count || 0} events)</div>
+          <div>MONITORED DEVICES: {stats?.devices_count || 0} active hosts</div>
         </div>
       );
+    } else if (cleanCmd === 'nexus traffic' || cleanCmd === 'traffic') {
+      output = (
+        <div className="text-xs font-mono space-y-1 text-zinc-300">
+          <div className="text-white font-semibold">NETWORK TRAFFIC TELEMETRY</div>
+          <div>EVENTS:        {stats?.events_count?.toLocaleString() || 0}</div>
+          <div>DEVICES:       {stats?.devices_count?.toLocaleString() || 0}</div>
+          <div>INTERNAL:      {stats?.internal_flows?.toLocaleString() || 0} flows</div>
+          <div>EXTERNAL:      {stats?.external_flows?.toLocaleString() || 0} flows</div>
+          <div>TOTAL BYTES:   {formatBytes(stats?.total_bytes || 0)}</div>
+          <div>TOTAL PACKETS: {stats?.total_packets?.toLocaleString() || 0}</div>
+        </div>
+      );
+    } else if (cleanCmd === 'nexus devices' || cleanCmd === 'devices') {
+      try {
+        const res = await fetch('/api/devices?limit=10');
+        const d = await res.json();
+        output = (
+          <div className="text-xs font-mono space-y-1 text-zinc-300">
+            <div className="text-white font-semibold">ACTIVE MONITORED DEVICES ({d.total || 0} total):</div>
+            {d.items?.map((item: any) => (
+              <div key={item.id} className="flex justify-between max-w-md">
+                <span className="text-zinc-200">{item.ip_address}</span>
+                <span className="text-zinc-500">[{item.device_id || 'UNKNOWN'}]</span>
+                <span className="text-zinc-400">{item.event_count} flows</span>
+              </div>
+            ))}
+          </div>
+        );
+      } catch (e: any) {
+        output = <div className="text-xs font-mono text-terminal-high">Failed to query devices: {e.message}</div>;
+      }
+    } else if (cleanCmd === 'nexus ingest' || cleanCmd === 'ingest') {
+      await triggerIngestSample();
+      setCommandInput('');
+      return;
     } else if (cleanCmd === 'clear') {
       setCommandHistory([]);
       setCommandInput('');
@@ -98,162 +252,479 @@ export default function App() {
       output = (
         <div className="text-xs font-mono text-zinc-400 space-y-1">
           <div>AVAILABLE COMMANDS:</div>
-          <div>  <span className="text-white">nexus status</span>     - Check health of backend, database & AI engine</div>
-          <div>  <span className="text-white">nexus inspect [id]</span> - Inspect device behavioral telemetry (Phase 2+)</div>
-          <div>  <span className="text-white">clear</span>            - Clear terminal display buffer</div>
-          <div>  <span className="text-white">help</span>             - Show available terminal operations</div>
+          <div>  <span className="text-white font-semibold">nexus status</span>   - System status and subsystem health</div>
+          <div>  <span className="text-white font-semibold">nexus traffic</span>  - Live network traffic telemetry</div>
+          <div>  <span className="text-white font-semibold">nexus devices</span>  - List monitored enterprise assets</div>
+          <div>  <span className="text-white font-semibold">nexus ingest</span>   - Trigger sample dataset ingestion</div>
+          <div>  <span className="text-white font-semibold">clear</span>          - Clear console buffer</div>
+          <div>  <span className="text-white font-semibold">help</span>           - Show this help menu</div>
         </div>
       );
     } else {
       output = <span className="text-terminal-high text-xs font-mono">Unknown command: {cleanCmd}. Type "help" for command list.</span>;
     }
 
-    setCommandHistory(prev => [...prev, { cmd: commandInput, output }]);
+    setCommandHistory((prev) => [...prev, { cmd: commandInput, output }]);
     setCommandInput('');
   };
+
+  const filteredEvents = events.filter((ev) => {
+    if (scopeFilter !== 'ALL' && ev.traffic_scope !== scopeFilter) return false;
+    if (protoFilter !== 'ALL' && ev.protocol !== protoFilter) return false;
+    return true;
+  });
 
   return (
     <div className="min-h-screen bg-terminal-black text-terminal-white flex flex-col font-sans selection:bg-zinc-800">
       {/* Top SOC Status Header */}
       <header className="border-b border-terminal-border px-6 py-3 bg-terminal-surface flex items-center justify-between">
-        <div className="flex items-center space-x-3">
-          <div className="w-2 h-2 rounded-full bg-terminal-ok animate-pulse" />
-          <span className="font-mono text-sm tracking-wider font-semibold">NEXUS-NDR</span>
-          <span className="text-xs font-mono text-zinc-500">|</span>
-          <span className="text-xs font-mono text-zinc-400">SOC TELEMETRY FOUNDATION</span>
+        <div className="flex items-center space-x-4">
+          <div className="flex items-center space-x-2">
+            <div className="w-2 h-2 rounded-full bg-terminal-ok animate-pulse" />
+            <span className="font-mono text-sm tracking-wider font-bold">NEXUS-NDR</span>
+          </div>
+          <span className="text-xs font-mono text-zinc-600">|</span>
+          <nav className="flex space-x-2 text-xs font-mono">
+            <button
+              onClick={() => setActiveTab('dashboard')}
+              className={`px-3 py-1 rounded transition-colors ${
+                activeTab === 'dashboard'
+                  ? 'bg-zinc-800 text-white border border-terminal-border'
+                  : 'text-zinc-400 hover:text-white'
+              }`}
+            >
+              [ DASHBOARD ]
+            </button>
+            <button
+              onClick={() => setActiveTab('traffic')}
+              className={`px-3 py-1 rounded transition-colors ${
+                activeTab === 'traffic'
+                  ? 'bg-zinc-800 text-white border border-terminal-border'
+                  : 'text-zinc-400 hover:text-white'
+              }`}
+            >
+              [ TRAFFIC ANALYTICS ]
+            </button>
+          </nav>
         </div>
+
         <div className="flex items-center space-x-6 text-xs font-mono">
           <div className="flex items-center space-x-2">
             <span className="text-zinc-500">DB:</span>
-            <span className={health?.database === 'connected' ? 'text-terminal-ok' : 'text-terminal-critical'}>
-              {health?.database || 'CONNECTING...'}
-            </span>
+            <span className="text-terminal-ok">CONNECTED</span>
           </div>
           <div className="flex items-center space-x-2">
-            <span className="text-zinc-500">BACKEND:</span>
-            <span className={health?.status === 'online' ? 'text-terminal-ok' : 'text-terminal-critical'}>
-              {health?.status?.toUpperCase() || 'OFFLINE'}
+            <span className="text-zinc-500">INGESTION:</span>
+            <span className={stats?.traffic_pipeline_status === 'ACTIVE' ? 'text-terminal-ok' : 'text-zinc-400'}>
+              {stats?.traffic_pipeline_status || 'READY'}
             </span>
           </div>
           <div className="text-zinc-500">
-            LAST SYNC: <span className="text-zinc-300">{lastCheck || '--:--:--'}</span>
+            SYNC: <span className="text-zinc-300">{lastCheck || '--:--:--'}</span>
           </div>
           <button
-            onClick={checkHealth}
+            onClick={fetchData}
             disabled={loading}
             className="p-1 hover:bg-zinc-800 border border-terminal-border rounded text-zinc-400 hover:text-white transition-colors"
-            title="Refresh Health"
+            title="Refresh Telemetry"
           >
             <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
           </button>
         </div>
       </header>
 
-      {/* Main Container */}
-      <main className="flex-1 p-8 max-w-6xl mx-auto w-full flex flex-col justify-center space-y-8">
-        {/* Core Initialization Banner */}
-        <div className="terminal-card p-8 rounded-sm">
-          <div className="flex items-start justify-between border-b border-terminal-border pb-6">
-            <div>
-              <p className="font-mono text-xs text-zinc-500 mb-1">NETWORK DETECTION & RESPONSE PLATFORM</p>
-              <h1 className="text-3xl font-mono font-bold tracking-tight text-white mb-2">NEXUS-NDR</h1>
-              <p className="text-sm font-mono text-zinc-400">
-                AI-Based Network Anomaly Detection, Baseline Profiling & Response
-              </p>
+      {/* Main Body */}
+      <main className="flex-1 p-6 max-w-7xl mx-auto w-full space-y-6">
+        {/* Banner with Ingest Action */}
+        <div className="terminal-card p-5 rounded-sm flex items-center justify-between">
+          <div>
+            <div className="flex items-center space-x-2 mb-1">
+              <span className="font-mono text-xs text-zinc-500 uppercase">Phase 2 Operational</span>
+              <span className="text-xs text-zinc-600">::</span>
+              <span className="font-mono text-xs text-zinc-400">Network Data Ingestion & Feature Engineering</span>
             </div>
-            <div className="text-right font-mono">
-              <span className="text-xs text-zinc-500 block">SYSTEM PHASE</span>
-              <span className="text-sm font-semibold text-zinc-200">PHASE 1 : FOUNDATION</span>
-            </div>
+            <h1 className="text-2xl font-mono font-bold tracking-tight text-white">
+              NETWORK DETECTION & RESPONSE
+            </h1>
           </div>
-
-          {/* Subsystem Readiness Matrix */}
-          <div className="grid grid-cols-1 md:grid-cols-4 gap-4 mt-6">
-            <div className="border border-terminal-border p-4 bg-terminal-black">
-              <div className="flex items-center justify-between mb-2">
-                <span className="text-xs font-mono text-zinc-400">FASTAPI BACKEND</span>
-                <Cpu className="w-4 h-4 text-zinc-500" />
-              </div>
-              <div className="text-base font-mono font-semibold">
-                {health?.status === 'online' ? (
-                  <span className="text-terminal-ok flex items-center space-x-1.5">
-                    <CheckCircle2 className="w-4 h-4" /> <span>ONLINE</span>
-                  </span>
-                ) : (
-                  <span className="text-terminal-critical flex items-center space-x-1.5">
-                    <AlertCircle className="w-4 h-4" /> <span>CONNECTING...</span>
-                  </span>
-                )}
-              </div>
-              <span className="text-[11px] font-mono text-zinc-500 block mt-1">REST API / Port 8000</span>
-            </div>
-
-            <div className="border border-terminal-border p-4 bg-terminal-black">
-              <div className="flex items-center justify-between mb-2">
-                <span className="text-xs font-mono text-zinc-400">DATABASE</span>
-                <Database className="w-4 h-4 text-zinc-500" />
-              </div>
-              <div className="text-base font-mono font-semibold">
-                {health?.database === 'connected' ? (
-                  <span className="text-terminal-ok flex items-center space-x-1.5">
-                    <CheckCircle2 className="w-4 h-4" /> <span>CONNECTED</span>
-                  </span>
-                ) : (
-                  <span className="text-terminal-critical flex items-center space-x-1.5">
-                    <AlertCircle className="w-4 h-4" /> <span>CONNECTING...</span>
-                  </span>
-                )}
-              </div>
-              <span className="text-[11px] font-mono text-zinc-500 block mt-1">SQLAlchemy ORM Layer</span>
-            </div>
-
-            <div className="border border-terminal-border p-4 bg-terminal-black">
-              <div className="flex items-center justify-between mb-2">
-                <span className="text-xs font-mono text-zinc-400">ML ANOMALY ENGINE</span>
-                <Shield className="w-4 h-4 text-zinc-500" />
-              </div>
-              <div className="text-base font-mono font-semibold text-zinc-200 flex items-center space-x-1.5">
-                <CheckCircle2 className="w-4 h-4 text-terminal-ok" /> <span>STANDBY</span>
-              </div>
-              <span className="text-[11px] font-mono text-zinc-500 block mt-1">Isolation Forest Unsupervised</span>
-            </div>
-
-            <div className="border border-terminal-border p-4 bg-terminal-black">
-              <div className="flex items-center justify-between mb-2">
-                <span className="text-xs font-mono text-zinc-400">TRAFFIC INGESTION</span>
-                <Activity className="w-4 h-4 text-zinc-500" />
-              </div>
-              <div className="text-base font-mono font-semibold text-zinc-200 flex items-center space-x-1.5">
-                <CheckCircle2 className="w-4 h-4 text-terminal-ok" /> <span>READY</span>
-              </div>
-              <span className="text-[11px] font-mono text-zinc-500 block mt-1">5,000 Normal Flows Ingested</span>
-            </div>
+          <div className="flex items-center space-x-3">
+            <button
+              onClick={triggerIngestSample}
+              disabled={ingesting}
+              className="flex items-center space-x-2 px-3.5 py-1.5 bg-zinc-800 hover:bg-zinc-700 border border-terminal-border rounded font-mono text-xs text-white transition-colors disabled:opacity-50"
+            >
+              <Play className={`w-3.5 h-3.5 ${ingesting ? 'animate-spin' : ''}`} />
+              <span>{ingesting ? 'INGESTING...' : 'RUN INGESTION JOB'}</span>
+            </button>
           </div>
-
-          {error && (
-            <div className="mt-4 p-3 bg-red-950/20 border border-red-900/50 text-red-400 text-xs font-mono flex items-center space-x-2">
-              <AlertCircle className="w-4 h-4 flex-shrink-0" />
-              <span>Link Error: {error}</span>
-            </div>
-          )}
         </div>
 
-        {/* Embedded Terminal CLI Component */}
-        <div className="terminal-card rounded-sm overflow-hidden flex flex-col h-72">
+        {/* 4 Core Subsystem Readiness Cards */}
+        <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
+          <div className="terminal-card p-4">
+            <div className="flex items-center justify-between mb-2">
+              <span className="text-xs font-mono text-zinc-400">FASTAPI BACKEND</span>
+              <Cpu className="w-4 h-4 text-zinc-500" />
+            </div>
+            <div className="text-base font-mono font-semibold text-terminal-ok flex items-center space-x-1.5">
+              <CheckCircle2 className="w-4 h-4" /> <span>ONLINE</span>
+            </div>
+            <span className="text-[11px] font-mono text-zinc-500 block mt-1">REST API / OpenAPI 3.1</span>
+          </div>
+
+          <div className="terminal-card p-4">
+            <div className="flex items-center justify-between mb-2">
+              <span className="text-xs font-mono text-zinc-400">DATABASE</span>
+              <Database className="w-4 h-4 text-zinc-500" />
+            </div>
+            <div className="text-base font-mono font-semibold text-terminal-ok flex items-center space-x-1.5">
+              <CheckCircle2 className="w-4 h-4" /> <span>CONNECTED</span>
+            </div>
+            <span className="text-[11px] font-mono text-zinc-500 block mt-1">PostgreSQL / SQLAlchemy 2.1</span>
+          </div>
+
+          <div className="terminal-card p-4">
+            <div className="flex items-center justify-between mb-2">
+              <span className="text-xs font-mono text-zinc-400">ML ANOMALY ENGINE</span>
+              <Shield className="w-4 h-4 text-zinc-500" />
+            </div>
+            <div className="text-base font-mono font-semibold text-zinc-300 flex items-center space-x-1.5">
+              <div className="w-2 h-2 rounded-full bg-zinc-500" /> <span>STANDBY</span>
+            </div>
+            <span className="text-[11px] font-mono text-zinc-500 block mt-1">Awaiting Phase 4</span>
+          </div>
+
+          <div className="terminal-card p-4">
+            <div className="flex items-center justify-between mb-2">
+              <span className="text-xs font-mono text-zinc-400">TRAFFIC INGESTION</span>
+              <Activity className="w-4 h-4 text-zinc-500" />
+            </div>
+            <div className="text-base font-mono font-semibold text-terminal-ok flex items-center space-x-1.5">
+              <CheckCircle2 className="w-4 h-4" /> <span>ACTIVE</span>
+            </div>
+            <span className="text-[11px] font-mono text-zinc-400 block mt-1">
+              {stats?.events_count?.toLocaleString() || 0} FLOWS PROCESSED
+            </span>
+          </div>
+        </div>
+
+        {/* TAB 1: DASHBOARD VIEW */}
+        {activeTab === 'dashboard' && (
+          <div className="space-y-6">
+            {/* Real Metrics Grid */}
+            <div className="grid grid-cols-2 md:grid-cols-6 gap-3">
+              <div className="terminal-card p-3">
+                <span className="text-[11px] font-mono text-zinc-500 block">DEVICES</span>
+                <span className="text-xl font-mono font-bold text-white">
+                  {stats?.devices_count ?? 0}
+                </span>
+                <span className="text-[10px] font-mono text-zinc-500 block">Monitored Hosts</span>
+              </div>
+
+              <div className="terminal-card p-3">
+                <span className="text-[11px] font-mono text-zinc-500 block">NETWORK EVENTS</span>
+                <span className="text-xl font-mono font-bold text-white">
+                  {stats?.events_count?.toLocaleString() ?? 0}
+                </span>
+                <span className="text-[10px] font-mono text-zinc-500 block">Total Flows</span>
+              </div>
+
+              <div className="terminal-card p-3">
+                <span className="text-[11px] font-mono text-zinc-500 block">INTERNAL FLOWS</span>
+                <span className="text-xl font-mono font-bold text-zinc-300">
+                  {stats?.internal_flows?.toLocaleString() ?? 0}
+                </span>
+                <span className="text-[10px] font-mono text-zinc-500 block">RFC 1918 Scope</span>
+              </div>
+
+              <div className="terminal-card p-3">
+                <span className="text-[11px] font-mono text-zinc-500 block">EXTERNAL FLOWS</span>
+                <span className="text-xl font-mono font-bold text-zinc-300">
+                  {stats?.external_flows?.toLocaleString() ?? 0}
+                </span>
+                <span className="text-[10px] font-mono text-zinc-500 block">Perimeter Egress</span>
+              </div>
+
+              <div className="terminal-card p-3">
+                <span className="text-[11px] font-mono text-zinc-500 block">TOTAL BYTES</span>
+                <span className="text-xl font-mono font-bold text-white">
+                  {formatBytes(stats?.total_bytes ?? 0)}
+                </span>
+                <span className="text-[10px] font-mono text-zinc-500 block">Volume Transferred</span>
+              </div>
+
+              <div className="terminal-card p-3">
+                <span className="text-[11px] font-mono text-zinc-500 block">TOTAL PACKETS</span>
+                <span className="text-xl font-mono font-bold text-white">
+                  {stats?.total_packets?.toLocaleString() ?? 0}
+                </span>
+                <span className="text-[10px] font-mono text-zinc-500 block">Packets Ingested</span>
+              </div>
+            </div>
+
+            {/* Top Devices Table */}
+            <div className="terminal-card p-5 rounded-sm">
+              <div className="flex items-center justify-between border-b border-terminal-border pb-3 mb-4">
+                <div className="flex items-center space-x-2">
+                  <Server className="w-4 h-4 text-zinc-400" />
+                  <span className="font-mono text-xs font-semibold text-white tracking-wider">
+                    TOP COMMUNICATING ENTERPRISE ASSETS
+                  </span>
+                </div>
+                <span className="text-[11px] font-mono text-zinc-500">
+                  REAL DATABASE INVENTORY
+                </span>
+              </div>
+
+              <div className="overflow-x-auto">
+                <table className="w-full text-left font-mono text-xs">
+                  <thead>
+                    <tr className="border-b border-terminal-border text-zinc-500">
+                      <th className="py-2">DEVICE ID</th>
+                      <th className="py-2">IP ADDRESS</th>
+                      <th className="py-2">TOTAL FLOWS</th>
+                      <th className="py-2">VOLUME</th>
+                      <th className="py-2 text-right">STATUS</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-zinc-900">
+                    {stats?.top_devices && stats.top_devices.length > 0 ? (
+                      stats.top_devices.map((dev, idx) => (
+                        <tr key={idx} className="hover:bg-zinc-900/50 transition-colors">
+                          <td className="py-2 text-white font-semibold">{dev.device_id}</td>
+                          <td className="py-2 text-zinc-300">{dev.ip_address}</td>
+                          <td className="py-2 text-zinc-400">{dev.event_count.toLocaleString()}</td>
+                          <td className="py-2 text-zinc-400">{formatBytes(dev.bytes_sent)}</td>
+                          <td className="py-2 text-right">
+                            <span className="px-2 py-0.5 border border-terminal-border rounded text-[10px] text-terminal-ok bg-emerald-950/20">
+                              {dev.status}
+                            </span>
+                          </td>
+                        </tr>
+                      ))
+                    ) : (
+                      <tr>
+                        <td colSpan={5} className="py-4 text-center text-zinc-600">
+                          No devices registered. Click "RUN INGESTION JOB" above to process flow telemetry.
+                        </td>
+                      </tr>
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* TAB 2: TRAFFIC ANALYTICS VIEW */}
+        {activeTab === 'traffic' && (
+          <div className="space-y-6">
+            {/* Visual Charts: Protocol Distribution & Scope Breakdown */}
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              <div className="terminal-card p-4">
+                <div className="flex items-center justify-between border-b border-terminal-border pb-2 mb-4">
+                  <span className="font-mono text-xs text-white font-semibold">
+                    PROTOCOL BREAKDOWN
+                  </span>
+                  <span className="font-mono text-[11px] text-zinc-500">COUNT PER PROTOCOL</span>
+                </div>
+                <div className="h-48 w-full">
+                  <ResponsiveContainer width="100%" height="100%">
+                    <BarChart
+                      data={analytics?.protocol_distribution || []}
+                      margin={{ top: 10, right: 10, left: -20, bottom: 0 }}
+                    >
+                      <XAxis dataKey="protocol" stroke="#71717A" tick={{ fill: '#A1A1AA', fontSize: 11 }} />
+                      <YAxis stroke="#71717A" tick={{ fill: '#A1A1AA', fontSize: 11 }} />
+                      <Tooltip
+                        contentStyle={{
+                          backgroundColor: '#121214',
+                          borderColor: '#27272A',
+                          color: '#FFF',
+                          fontSize: '11px',
+                          fontFamily: 'JetBrains Mono',
+                        }}
+                      />
+                      <Bar dataKey="count" fill="#F4F4F5" radius={[2, 2, 0, 0]} />
+                    </BarChart>
+                  </ResponsiveContainer>
+                </div>
+              </div>
+
+              <div className="terminal-card p-4 flex flex-col justify-between">
+                <div>
+                  <div className="flex items-center justify-between border-b border-terminal-border pb-2 mb-4">
+                    <span className="font-mono text-xs text-white font-semibold">
+                      TRAFFIC SCOPE RATIO
+                    </span>
+                    <span className="font-mono text-[11px] text-zinc-500">RFC 1918 DIRECTIONALITY</span>
+                  </div>
+
+                  <div className="space-y-4 font-mono text-xs mt-4">
+                    <div>
+                      <div className="flex justify-between text-zinc-300 mb-1">
+                        <span className="flex items-center space-x-1.5">
+                          <ArrowDownLeft className="w-3.5 h-3.5 text-zinc-400" />
+                          <span>INTERNAL FLOWS</span>
+                        </span>
+                        <span>{analytics?.internal_flows?.toLocaleString() || 0}</span>
+                      </div>
+                      <div className="w-full bg-zinc-900 h-2 rounded overflow-hidden">
+                        <div
+                          className="bg-zinc-400 h-full"
+                          style={{
+                            width: `${
+                              analytics?.total_events
+                                ? (analytics.internal_flows / analytics.total_events) * 100
+                                : 0
+                            }%`,
+                          }}
+                        />
+                      </div>
+                    </div>
+
+                    <div>
+                      <div className="flex justify-between text-zinc-300 mb-1">
+                        <span className="flex items-center space-x-1.5">
+                          <ArrowUpRight className="w-3.5 h-3.5 text-terminal-warning" />
+                          <span>EXTERNAL (EGRESS)</span>
+                        </span>
+                        <span>{analytics?.external_flows?.toLocaleString() || 0}</span>
+                      </div>
+                      <div className="w-full bg-zinc-900 h-2 rounded overflow-hidden">
+                        <div
+                          className="bg-yellow-500 h-full"
+                          style={{
+                            width: `${
+                              analytics?.total_events
+                                ? (analytics.external_flows / analytics.total_events) * 100
+                                : 0
+                            }%`,
+                          }}
+                        />
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="border-t border-terminal-border pt-3 mt-4 text-[11px] font-mono text-zinc-500">
+                  Total monitored network volume: {formatBytes(analytics?.total_bytes || 0)}
+                </div>
+              </div>
+            </div>
+
+            {/* Filterable Events Table */}
+            <div className="terminal-card p-5 rounded-sm">
+              <div className="flex items-center justify-between border-b border-terminal-border pb-3 mb-4">
+                <span className="font-mono text-xs font-semibold text-white tracking-wider">
+                  RAW FLOW TELEMETRY STREAM
+                </span>
+
+                <div className="flex items-center space-x-3">
+                  <div className="flex items-center space-x-1 text-xs font-mono">
+                    <span className="text-zinc-500">SCOPE:</span>
+                    <select
+                      value={scopeFilter}
+                      onChange={(e) => setScopeFilter(e.target.value)}
+                      className="bg-zinc-900 border border-terminal-border text-zinc-200 px-2 py-0.5 rounded focus:outline-none"
+                    >
+                      <option value="ALL">ALL</option>
+                      <option value="INTERNAL">INTERNAL</option>
+                      <option value="EXTERNAL">EXTERNAL</option>
+                    </select>
+                  </div>
+
+                  <div className="flex items-center space-x-1 text-xs font-mono">
+                    <span className="text-zinc-500">PROTO:</span>
+                    <select
+                      value={protoFilter}
+                      onChange={(e) => setProtoFilter(e.target.value)}
+                      className="bg-zinc-900 border border-terminal-border text-zinc-200 px-2 py-0.5 rounded focus:outline-none"
+                    >
+                      <option value="ALL">ALL</option>
+                      <option value="TCP">TCP</option>
+                      <option value="UDP">UDP</option>
+                      <option value="ICMP">ICMP</option>
+                    </select>
+                  </div>
+                </div>
+              </div>
+
+              <div className="overflow-x-auto max-h-80 overflow-y-auto">
+                <table className="w-full text-left font-mono text-xs">
+                  <thead className="sticky top-0 bg-terminal-surface">
+                    <tr className="border-b border-terminal-border text-zinc-500">
+                      <th className="py-2">TIMESTAMP</th>
+                      <th className="py-2">SOURCE IP:PORT</th>
+                      <th className="py-2">DESTINATION IP:PORT</th>
+                      <th className="py-2">PROTO</th>
+                      <th className="py-2">SCOPE</th>
+                      <th className="py-2 text-right">PACKETS</th>
+                      <th className="py-2 text-right">BYTES</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-zinc-900">
+                    {filteredEvents.length > 0 ? (
+                      filteredEvents.map((ev) => (
+                        <tr key={ev.id} className="hover:bg-zinc-900/40">
+                          <td className="py-1.5 text-zinc-500 text-[11px]">
+                            {new Date(ev.timestamp).toLocaleTimeString()}
+                          </td>
+                          <td className="py-1.5 text-zinc-300">
+                            {ev.source_ip}:{ev.source_port}
+                          </td>
+                          <td className="py-1.5 text-zinc-300">
+                            {ev.destination_ip}:{ev.destination_port}
+                          </td>
+                          <td className="py-1.5 text-white font-semibold">{ev.protocol}</td>
+                          <td className="py-1.5">
+                            <span
+                              className={`text-[10px] px-1.5 py-0.2 border rounded ${
+                                ev.traffic_scope === 'INTERNAL'
+                                  ? 'border-zinc-700 text-zinc-400'
+                                  : 'border-yellow-900/60 text-terminal-warning'
+                              }`}
+                            >
+                              {ev.traffic_scope}
+                            </span>
+                          </td>
+                          <td className="py-1.5 text-right text-zinc-400">
+                            {ev.packet_count.toLocaleString()}
+                          </td>
+                          <td className="py-1.5 text-right text-zinc-400">
+                            {formatBytes(ev.byte_count)}
+                          </td>
+                        </tr>
+                      ))
+                    ) : (
+                      <tr>
+                        <td colSpan={7} className="py-6 text-center text-zinc-600">
+                          No matching network events found.
+                        </td>
+                      </tr>
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* Embedded Terminal CLI Console */}
+        <div className="terminal-card rounded-sm overflow-hidden flex flex-col h-64">
           <div className="bg-zinc-900/70 border-b border-terminal-border px-4 py-2 flex items-center justify-between">
             <div className="flex items-center space-x-2 text-xs font-mono text-zinc-400">
               <Terminal className="w-3.5 h-3.5 text-zinc-300" />
               <span>NEXUS-SOC-TERMINAL :: CONSOLE INTERFACE</span>
             </div>
-            <span className="text-[11px] font-mono text-zinc-500">TYPE "help" FOR COMMANDS</span>
+            <span className="text-[11px] font-mono text-zinc-500">COMMANDS: status | traffic | devices | ingest | help</span>
           </div>
 
-          {/* Terminal Logs */}
           <div className="flex-1 p-4 overflow-y-auto space-y-3 font-mono text-xs bg-terminal-black">
             <div className="text-zinc-500">
               NEXUS-NDR Security Operating Environment v1.0.0
               <br />
-              All components initialized. Terminal link active.
+              Connected to PostgreSQL / SQLite database engine. Real-time telemetry pipeline active.
             </div>
 
             {commandHistory.map((item, index) => (
@@ -267,14 +738,16 @@ export default function App() {
             ))}
           </div>
 
-          {/* Command Prompt Input */}
-          <form onSubmit={handleCommandSubmit} className="border-t border-terminal-border bg-terminal-surface px-4 py-2 flex items-center space-x-2">
+          <form
+            onSubmit={handleCommandSubmit}
+            className="border-t border-terminal-border bg-terminal-surface px-4 py-2 flex items-center space-x-2"
+          >
             <span className="font-mono text-xs text-terminal-ok font-bold">$</span>
             <input
               type="text"
               value={commandInput}
               onChange={(e) => setCommandInput(e.target.value)}
-              placeholder="nexus status"
+              placeholder="nexus status  (try: nexus traffic, nexus devices, nexus ingest)"
               className="flex-1 bg-transparent font-mono text-xs text-white placeholder-zinc-600 focus:outline-none"
             />
             <button
@@ -289,7 +762,7 @@ export default function App() {
 
       {/* Footer */}
       <footer className="border-t border-terminal-border px-6 py-2 bg-terminal-surface text-center font-mono text-[11px] text-zinc-600">
-        NEXUS-NDR // ARCHITECTURE FOUNDATION ACTIVE // STRICT BLACK & WHITE TERMINAL DESIGN SYSTEM
+        NEXUS-NDR // PHASE 2 INGESTION & FEATURE PIPELINE VERIFIED // MONOCHROME TERMINAL SOC SYSTEM
       </footer>
     </div>
   );

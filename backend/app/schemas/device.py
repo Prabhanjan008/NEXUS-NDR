@@ -1,6 +1,6 @@
 from datetime import datetime
 from typing import Optional, List
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, ConfigDict
 
 
 class DeviceBase(BaseModel):
@@ -24,10 +24,16 @@ class DeviceUpdate(BaseModel):
 
 class DeviceResponse(DeviceBase):
     id: str
+    device_id: Optional[str] = None
     first_seen: datetime
     last_seen: datetime
     risk_score: float
     anomaly_count: int
+    event_count: int = 0
+    bytes_sent: int = 0
+    packets_sent: int = 0
+    unique_destinations: int = 0
 
-    class Config:
-        from_attributes = True
+    model_config = ConfigDict(from_attributes=True)
+
+

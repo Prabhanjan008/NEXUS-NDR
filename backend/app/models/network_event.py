@@ -19,6 +19,9 @@ class NetworkEvent(Base):
     packet_count = Column(Integer, nullable=False)
     byte_count = Column(BigInteger, nullable=False)
     duration_ms = Column(Float, nullable=False)
+    packets_per_sec = Column(Float, default=0.0, nullable=False)
+    bytes_per_sec = Column(Float, default=0.0, nullable=False)
+    traffic_scope = Column(String(16), default="INTERNAL", nullable=False)  # INTERNAL, EXTERNAL, MIXED, UNKNOWN
     is_external = Column(Boolean, default=False, nullable=False)
 
     # Relationships

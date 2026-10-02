@@ -1,6 +1,6 @@
 from datetime import datetime
 from typing import Optional, Dict, Any
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, ConfigDict
 
 
 class AnomalyResponse(BaseModel):
@@ -14,5 +14,5 @@ class AnomalyResponse(BaseModel):
     features_snapshot: Dict[str, Any]
     deviation_factors: Dict[str, Any]
 
-    class Config:
-        from_attributes = True
+    model_config = ConfigDict(from_attributes=True)
+
