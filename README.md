@@ -1,88 +1,283 @@
 # NEXUS-NDR
 ### AI-Based Network Anomaly Detection & Response
 
-NEXUS-NDR is a production-grade Network Detection and Response (NDR) platform designed for modern Security Operations Centers (SOC). It models baseline normal network flow behaviors across monitored devices, detects behavioral anomalies using unsupervised Machine Learning (Isolation Forest), calculates multi-factor risk scores, and equips security analysts with an investigation and alert triage console.
+NEXUS-NDR is a production-grade Network Detection and Response (NDR) platform designed for modern Security Operations Centers (SOC). The system learns normal network behavior from historical network traffic flows, detects behavioral deviations using unsupervised machine learning, calculates multi-factor risk scores, and equips security analysts with an investigation and alert triage console.
 
 ---
 
-## Key Capabilities
+## Current Development Status
 
-- **Zero-Signature Behavioral Anomaly Detection**: Detects previously unseen deviations without requiring hardcoded threat signatures.
-- **Explainable Anomaly Scoring**: Provides feature deviation deltas (e.g. byte volume surge, unusual protocol, unexpected external destination).
-- **Multi-Factor Risk & Severity Engine**: Maps continuous anomaly probability to calibrated SOC severities (`LOW`, `MEDIUM`, `HIGH`, `CRITICAL`).
-- **SOC Analyst Investigation Console**: Complete investigation dossier with timeline view, baseline vs. observed traffic charts, and alert status triage.
-- **Embedded Terminal CLI**: Interactive terminal emulator panel supporting `nexus status`, `nexus inspect`, `nexus alerts`, and simulation triggers.
-- **Monochrome Terminal Design System**: Professional black-and-white minimalist SOC aesthetic with purposeful security signal colors.
+```text
+================================================================================
+STATUS: PHASE 1 & PHASE 2 COMPLETE (100% OPERATIONAL & VERIFIED)
+NEXT:   PHASE 3 / PHASE 4 — AI / MACHINE LEARNING ANOMALY DETECTION ENGINE
+================================================================================
+```
+
+| Phase | Description | Status |
+| :--- | :--- | :--- |
+| **Phase 1** | Project Architecture, Database Models, FastAPI Scaffolding, React Frontend Foundation | **COMPLETE** |
+| **Phase 2** | Network Data Ingestion, Cleaning, Normalization, Feature Engineering, Device Discovery & Live Physical Sniffer | **COMPLETE** |
+| **Phase 3** | Baseline Behavior Profiling & Unsupervised ML Anomaly Detection Engine (Isolation Forest) | *Upcoming* |
+| **Phase 4** | Risk & Severity Engine, Threat Scoring, and Alert Management Engine | *Upcoming* |
+| **Phase 5** | Deep SOC Investigation Dossier, Timeline Views, and Mitigation Response Actions | *Upcoming* |
+| **Phase 6** | End-to-End Simulation of Novel Cyber Threats (e.g., IoT External C2 Egress) | *Upcoming* |
 
 ---
 
-## Architecture At A Glance
+## Architecture Pipeline
 
 ```
-Network Traffic (Flow/CSV)
-           │
-           ▼
-    Data Ingestion
-           │
-           ▼
- Feature Extraction
-           │
-     ┌─────┴─────┐
-     ▼           ▼
-  Normal      Isolation
- Baseline     Forest ML
-     └─────┬─────┘
-           ▼
-     Risk Engine
-           │
-           ▼
-    Alert Generation
-           │
-           ▼
-  PostgreSQL / SQLite
-           │
-           ▼
-     FastAPI REST
-           │
-           ▼
-  React + TS Dashboard
+                                  +------------------------------+
+                                  |     Network Data Source      |
+                                  | (CSV / CIC-IDS2017 / Live)   |
+                                  +--------------+---------------+
+                                                 |
+                                                 v
+                                  +------------------------------+
+                                  |     Dataset Loader & Safe    |
+                                  |    Path Validation Layer     |
+                                  +--------------+---------------+
+                                                 |
+                                                 v
+                                  +------------------------------+
+                                  |    Column Mapping Layer      |
+                                  | (Standard / CIC-IDS / Zeek)  |
+                                  +--------------+---------------+
+                                                 |
+                                                 v
+                                  +------------------------------+
+                                  |   Data Cleaning & Audit      |
+                                  | (Drop NaNs, Infs, Dups, IPs) |
+                                  +--------------+---------------+
+                                                 |
+                                                 v
+                                  +------------------------------+
+                                  |   Normalization & UTC ISO    |
+                                  +--------------+---------------+
+                                                 |
+                                                 v
+                                  +------------------------------+
+                                  |    Feature Extraction &      |
+                                  |  RFC 1918 Scope Classifier   |
+                                  +--------------+---------------+
+                                                 |
+                                                 v
+                                  +------------------------------+
+                                  |   Device Inventory Mapper    |
+                                  +--------------+---------------+
+                                                 |
+                                                 v
+                                  +------------------------------+
+                                  |   PostgreSQL / SQLite DB     |
+                                  | (network_events & devices)   |
+                                  +--------------+---------------+
+                                                 |
+                                                 v
+                                  +------------------------------+
+                                  |     FastAPI REST Engine      |
+                                  |    (Endpoints & Telemetry)   |
+                                  +--------------+---------------+
+                                                 |
+                                                 v
+                                  +------------------------------+
+                                  |     React + TS SOC UI &      |
+                                  |    Interactive Terminal      |
+                                  +------------------------------+
 ```
 
 ---
 
-## Directory Structure
+## Detailed Breakdown: What Has Been Built
 
+### 1. Phase 1 — Foundation & Architecture
+- **FastAPI Core**: Modular backend setup with environment-driven settings (`pydantic-settings`), CORS security middleware, and a database health probe (`/health`).
+- **Database Architecture (SQLAlchemy 2.0)**:
+  - `Device`: Monitored network devices, IP, MAC, hostname, event counts, bytes sent, unique destinations.
+  - `NetworkEvent`: Raw and engineered network flow records with flow metrics and scopes.
+  - `AnomalyScore`: Schema prepared for Phase 3 ML anomaly probability outputs ($0.0 - 1.0$).
+  - `Alert`: Multi-severity SOC alert records (`LOW`, `MEDIUM`, `HIGH`, `CRITICAL`).
+  - `ModelConfig`: Configurable sensitivity thresholds and feature weights.
+- **Frontend Scaffolding**: React 18, TypeScript, Vite, Tailwind CSS, Lucide icons, and Recharts.
+- **Strict Black + White Terminal Aesthetic**: `#09090B` background, hairline zinc borders, monospace typography, and subtle security signal indicators.
+
+---
+
+### 2. Phase 2 — Network Data Ingestion & Feature Engineering
+
+#### Modular Pipeline Components (`backend/app/utils/`)
+- **`dataset_loader.py`**: Safe dataset loader defending against directory traversal attacks, validating extensions (`.csv`, `.tsv`), detecting empty/corrupt files, and streaming large datasets via chunks (`stream_chunks`).
+- **`data_validator.py`**: Column mapping layer mapping heterogeneous dataset formats into canonical fields (`src_ip`, `dst_ip`, `src_port`, `dst_port`, `protocol`, `timestamp`, `duration`, `packets`, `bytes`). Validates IPv4/IPv6 addresses, port ranges ($0-65535$), and protocol normalization (e.g. `6` $\to$ `TCP`, `17` $\to$ `UDP`, `1` $\to$ `ICMP`).
+  - Supported profiles: `standard`, `CIC-IDS2017`, `zeek`, and `generic`.
+- **`data_normalizer.py`**: Drops duplicate flow records, handles missing and infinite numeric values, standardizes timestamps into UTC ISO-8601 strings, and generates an audit `CleaningReport`.
+- **`feature_extractor.py`**: Generates engineered network features:
+  - `packets_per_sec`: Safe rate calculation with epsilon floor preventing zero-duration division.
+  - `bytes_per_sec`: Bandwidth transmission rate.
+  - `bytes_per_packet`: Payload density metric.
+  - `traffic_scope`: RFC 1918 classification (`INTERNAL` for `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`, `127.0.0.0/8` vs `EXTERNAL` for public egress).
+  - `port_category`: IANA classification (`WELL_KNOWN`, `REGISTERED`, `DYNAMIC_EPHEMERAL`).
+  - Device aggregations: `connection_frequency` and `unique_destinations`.
+- **`ingestion_service.py`**: Orchestrates the entire Load $\to$ Validate $\to$ Clean $\to$ Normalize $\to$ Extract Features $\to$ Classify $\to$ Store workflow. Maintains an in-memory `IngestionStatusTracker` reporting live pipeline status.
+- **`live_collector.py`**: **Live Physical Network Sniffer**. Inspects active host TCP/UDP sockets (using native system connection tracking), extracts real active flows, and streams them into the database.
+
+#### Backend REST Endpoints (`backend/app/api/endpoints/`)
+- `POST /api/traffic/ingest`: Controlled flow dataset ingestion from verified paths.
+- `POST /api/traffic/capture-live`: Sniffs active sockets from the host machine and ingests them into the DB.
+- `GET /api/traffic/ingestion/status`: Real-time status, row counters, time ranges, and cleaning statistics.
+- `GET /api/traffic`: Paginated flow exploration with protocol, scope, and device filters.
+- `GET /api/traffic/analytics`: Aggregated telemetry, protocol distribution, and top communicators.
+- `GET /api/devices`: Paginated monitored enterprise device inventory.
+- `GET /api/devices/{id}`: Detailed profile with recent communication history.
+- `GET /api/dashboard/stats`: Database-backed system telemetry and component readiness.
+
+#### Frontend SOC Terminal Dashboard (`frontend/src/App.tsx`)
+- **Live System Cards**:
+  - `FASTAPI BACKEND` $\to$ `ONLINE`
+  - `DATABASE` $\to$ `CONNECTED`
+  - `ML ANOMALY ENGINE` $\to$ `STANDBY` *(Awaiting Phase 4)*
+  - `TRAFFIC INGESTION` $\to$ `ACTIVE`
+- **Dynamic Telemetry Grid**: Real database counts for Devices, Flow Events, Internal Flows, External Flows, Total Bytes, and Total Packets.
+- **Tab Navigation**:
+  - `[ DASHBOARD ]`: Subsystem readiness, key telemetry metrics, and monitored assets table.
+  - `[ TRAFFIC ANALYTICS ]`: Protocol distribution bar charts, RFC 1918 traffic scope ratio meter, and paginated raw flow telemetry table with scope/protocol filtering.
+- **Interactive SOC Terminal Console**:
+  - `$ nexus capture` $\to$ Sniffs and ingests real host network traffic.
+  - `$ nexus status` $\to$ Queries backend, database, and engine health.
+  - `$ nexus traffic` $\to$ Prints live flow counts, volume, and top protocols.
+  - `$ nexus devices` $\to$ Lists active monitored network assets.
+  - `$ nexus ingest` $\to$ Ingests sample flow datasets.
+  - `$ help` & `$ clear` $\to$ Command assistance and buffer clearing.
+
+---
+
+## How to Run NEXUS-NDR
+
+### Step 1: Start the Backend (Terminal 1)
+
+```powershell
+cd "C:\Users\ADMIN\OneDrive - Chanakya University\Desktop\AI-Based Network Anomaly Detection"
+.\backend\venv\Scripts\Activate.ps1
+$env:PYTHONPATH="backend"
+python -m uvicorn app.main:app --host 127.0.0.1 --port 8000 --reload
 ```
-nexus-ndr/
-├── backend/                  # FastAPI REST API & Machine Learning engine
+
+Backend will be available at:
+- **API Root**: [http://127.0.0.1:8000](http://127.0.0.1:8000)
+- **Interactive OpenAPI (Swagger) Docs**: [http://127.0.0.1:8000/docs](http://127.0.0.1:8000/docs)
+- **Health Check**: [http://127.0.0.1:8000/health](http://127.0.0.1:8000/health)
+
+---
+
+### Step 2: Start the Frontend (Terminal 2)
+
+```powershell
+cd "C:\Users\ADMIN\OneDrive - Chanakya University\Desktop\AI-Based Network Anomaly Detection\frontend"
+npm run dev
+```
+
+Open your browser at:
+- **SOC Web Dashboard**: **[http://localhost:5173](http://localhost:5173)**
+
+---
+
+### Step 3: Ingest Network Traffic Data
+
+You can ingest data in three ways:
+
+#### A. Ingest Your Actual Host Physical Network Traffic (Real Sockets)
+- **In Browser**: Click the green **`[ CAPTURE LIVE TRAFFIC ]`** button in the top banner.
+- **In Terminal**: Type `nexus capture` in the browser console.
+- **Via PowerShell**:
+  ```powershell
+  $env:PYTHONPATH="backend"
+  .\backend\venv\Scripts\python -m app.services.live_collector
+  ```
+
+#### B. Ingest the Sample Dataset via CLI
+```powershell
+$env:PYTHONPATH="backend"
+.\backend\venv\Scripts\python -m app.services.ingestion_service --file data/samples/sample_flows.csv
+```
+
+#### C. Ingest via REST API
+```powershell
+Invoke-RestMethod -Method Post -Uri "http://127.0.0.1:8000/api/traffic/ingest" `
+  -ContentType "application/json" `
+  -Body '{"filepath": "data/samples/sample_flows.csv"}'
+```
+
+---
+
+### Step 4: Run the Automated Test Suite
+
+To verify all 27 unit and integration tests:
+
+```powershell
+cd "C:\Users\ADMIN\OneDrive - Chanakya University\Desktop\AI-Based Network Anomaly Detection"
+$env:PYTHONPATH="backend"
+.\backend\venv\Scripts\pytest backend\tests -v
+```
+
+**Results (27/27 Passing)**:
+- `test_loader.py` (5 tests): File verification, traversal defense, empty file detection, chunk streaming.
+- `test_validation.py` (5 tests): IP syntax, port boundaries, protocol mapping, CIC-IDS headers.
+- `test_features.py` (4 tests): Traffic scopes, IANA ports, zero-duration safe rates, derived metrics.
+- `test_feature_extractor.py` (4 tests): Flow schemas, external detection, feature pipeline.
+- `test_ingestion.py` (1 test): End-to-end ingestion pipeline execution and report generation.
+- `test_api_traffic.py` (6 tests): Endpoints, pagination, filtering, analytics, device profiles, status.
+- `test_health.py` (2 tests): System health probes.
+
+---
+
+## Directory Organization
+
+```text
+AI-Based Network Anomaly Detection/
+├── backend/
 │   ├── app/
-│   │   ├── api/              # REST endpoints (Dashboard, Alerts, Devices, Model, etc.)
-│   │   ├── core/             # Settings, DB session, security, logging
-│   │   ├── ml/               # Feature extractor, baseline modeler, detector, simulator
-│   │   ├── models/           # SQLAlchemy 2.0 ORM models
-│   │   ├── schemas/          # Pydantic validation schemas
-│   │   └── services/         # Ingestion, alert management, device services
-│   ├── data/                 # Sample traffic datasets
-│   ├── tests/                # Automated pytest suite
-│   ├── requirements.txt
-│   └── .env.example
-├── frontend/                 # React 18 + TypeScript + Tailwind CSS UI
-│   ├── src/
-│   │   ├── components/       # Layout, monochrome charts, terminal CLI drawer
-│   │   ├── pages/            # 7 Core SOC views (Dashboard, Alerts, Investigation, etc.)
-│   │   ├── services/         # Typed API clients
-│   │   └── styles/           # Terminal theme design tokens
-├── docker/                   # Container orchestration (Dockerfile & docker-compose.yml)
-└── docs/                     # Full technical specifications & architecture
+│   │   ├── api/
+│   │   │   ├── endpoints/
+│   │   │   │   ├── dashboard.py     # Live SOC telemetry endpoint
+│   │   │   │   ├── devices.py       # Device inventory & profiles
+│   │   │   │   └── traffic.py       # Flow queries, analytics, ingestion
+│   │   │   └── router.py            # API routing v1
+│   │   ├── core/
+│   │   │   ├── config.py            # App settings & CORS
+│   │   │   └── database.py          # SQLAlchemy engine & session maker
+│   │   ├── models/                  # Device, NetworkEvent, Alert, AnomalyScore
+│   │   ├── schemas/                 # Pydantic v2 validation models
+│   │   ├── services/
+│   │   │   ├── ingestion_service.py # Core Phase 2 pipeline & CLI runner
+│   │   │   └── live_collector.py    # Host socket sniffer & real flow collector
+│   │   └── utils/
+│   │       ├── dataset_loader.py    # Safe loader & chunk streamer
+│   │       ├── data_validator.py    # Column mapping & type validation
+│   │       ├── data_normalizer.py   # Deduplication & cleaning
+│   │       └── feature_extractor.py # Rate features & RFC 1918 classifier
+│   └── tests/                       # 27 automated unit & integration tests
+├── data/
+│   ├── raw/                         # Raw datasets & live_capture.csv
+│   ├── processed/                   # Cleaned and normalized datasets
+│   └── samples/
+│       └── sample_flows.csv         # Small sample dataset for quick testing
+├── docs/
+│   └── data-pipeline.md             # Technical data pipeline documentation
+└── frontend/
+    ├── src/
+    │   ├── App.tsx                  # SOC Dashboard, Traffic Analytics, Terminal
+    │   ├── main.tsx                 # React entry point
+    │   └── styles/index.css         # Minimal monochrome design system
+    ├── package.json
+    └── vite.config.ts
 ```
 
 ---
 
-## Development Status
+## What Is Next? (Phase 3 & Phase 4)
 
-- [x] **Phase 1: Architecture & Foundation**
-- [ ] **Phase 2: Ingestion & Feature Engineering Pipeline**
-- [ ] **Phase 3: Machine Learning Anomaly Detection & Baseline Engine**
-- [ ] **Phase 4: Backend REST API & Database Services**
-- [ ] **Phase 5: Frontend SOC Terminal Interface**
-- [ ] **Phase 6: End-to-End Testing & Simulated Novel Anomaly Demonstration**
+In **Phase 3**, the system will introduce the **Machine Learning Anomaly Detection Engine**:
+1. **Normal Baseline Modeler**: Trains on clean historical network flow distributions to establish expected rates, volumes, and connection patterns for each device.
+2. **Unsupervised Isolation Forest**: Trains strictly on normal traffic to detect multi-dimensional behavioral deviations without relying on attack signatures.
+3. **Calibrated Anomaly Scoring**: Maps decision function distances to normalized probabilities $S \in [0.0, 1.0]$.
+4. **Feature Attribution (Explainability)**: Identifies exactly which features contributed to the anomaly (e.g., unexpected port, unusual external egress, abnormal packet-per-second spike).
+5. **Phase 4 Risk Engine**: Translates raw anomaly scores into SOC alerts with actionable severity classifications (`LOW`, `MEDIUM`, `HIGH`, `CRITICAL`).
