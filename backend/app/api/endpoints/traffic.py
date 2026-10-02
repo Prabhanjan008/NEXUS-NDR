@@ -45,6 +45,24 @@ def trigger_ingest(request: IngestRequest, db: Session = Depends(get_db)):
         )
 
 
+@router.post("/capture-live", response_model=IngestResponse, status_code=status.HTTP_200_OK)
+def capture_live_traffic(db: Session = Depends(get_db)):
+    """
+    Captures actual active TCP/UDP network connections from this host machine and ingests them into the database.
+    """
+    from app.services.live_collector import capture_host_network_flows
+    try:
+        csv_path = capture_host_network_flows("data/raw/live_capture.csv")
+        service = IngestionService(db=db)
+        result = service.run_pipeline(csv_path, dataset_type="standard")
+        return result
+    except Exception as e:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"Live network capture failed: {str(e)}"
+        )
+
+
 @router.get("/ingestion/status", response_model=Dict[str, Any])
 def get_ingestion_status():
     """
@@ -119,10 +137,15 @@ def get_traffic_analytics(db: Session = Depends(get_db)):
         .limit(5)
         .all()
     )
-    top_sources = [
-        {"ip": ip, "events": count, "total_bytes": int(b_sum or 0)}
-        for ip, count, b_sum in top_sources_query
-    ]
+    top_sources = []
+    for ip, count, b_sum in top_sources_query:
+        dev = db.query(Device).filter(Device.ip_address == ip).first()
+        top_sources.append({
+            "ip": ip,
+            "device_id": dev.device_id if dev and dev.device_id else "UNKNOWN",
+            "events": count,
+            "total_bytes": int(b_sum or 0)
+        })
 
     # Top destination endpoints
     top_dest_query = (

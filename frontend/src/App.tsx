@@ -192,6 +192,46 @@ export default function App() {
     }
   };
 
+  const triggerCaptureLive = async () => {
+    try {
+      setIngesting(true);
+      const res = await fetch('/api/traffic/capture-live', {
+        method: 'POST',
+      });
+      if (!res.ok) {
+        const errData = await res.json();
+        throw new Error(errData.detail || 'Live capture failed');
+      }
+      const data = await res.json();
+      
+      setCommandHistory((prev) => [
+        ...prev,
+        {
+          cmd: 'nexus capture',
+          output: (
+            <div className="text-xs font-mono text-zinc-300 space-y-1 border-l-2 border-terminal-ok pl-2 my-1">
+              <div className="text-terminal-ok font-semibold">LIVE CAPTURE COMPLETE: Host Physical Network Sockets</div>
+              <div>Real flows captured: {data.events_stored} | Devices identified: {data.devices_found}</div>
+              <div>Scope breakdown: {data.statistics?.internal_flows} Internal / {data.statistics?.external_flows} External</div>
+              <div>Physical volume ingested: {formatBytes(data.statistics?.total_bytes || 0)}</div>
+            </div>
+          ),
+        },
+      ]);
+      await fetchData();
+    } catch (err: any) {
+      setCommandHistory((prev) => [
+        ...prev,
+        {
+          cmd: 'nexus capture',
+          output: <div className="text-xs font-mono text-terminal-high">ERROR: {err.message}</div>,
+        },
+      ]);
+    } finally {
+      setIngesting(false);
+    }
+  };
+
   const handleCommandSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     const cleanCmd = commandInput.trim().toLowerCase();
@@ -209,6 +249,10 @@ export default function App() {
           <div>MONITORED DEVICES: {stats?.devices_count || 0} active hosts</div>
         </div>
       );
+    } else if (cleanCmd === 'nexus capture' || cleanCmd === 'capture') {
+      await triggerCaptureLive();
+      setCommandInput('');
+      return;
     } else if (cleanCmd === 'nexus traffic' || cleanCmd === 'traffic') {
       output = (
         <div className="text-xs font-mono space-y-1 text-zinc-300">
@@ -252,6 +296,7 @@ export default function App() {
       output = (
         <div className="text-xs font-mono text-zinc-400 space-y-1">
           <div>AVAILABLE COMMANDS:</div>
+          <div>  <span className="text-white font-semibold">nexus capture</span>  - Sniff and ingest LIVE host physical network traffic</div>
           <div>  <span className="text-white font-semibold">nexus status</span>   - System status and subsystem health</div>
           <div>  <span className="text-white font-semibold">nexus traffic</span>  - Live network traffic telemetry</div>
           <div>  <span className="text-white font-semibold">nexus devices</span>  - List monitored enterprise assets</div>
@@ -348,6 +393,14 @@ export default function App() {
             </h1>
           </div>
           <div className="flex items-center space-x-3">
+            <button
+              onClick={triggerCaptureLive}
+              disabled={ingesting}
+              className="flex items-center space-x-2 px-3.5 py-1.5 bg-emerald-950/40 hover:bg-emerald-900/40 border border-terminal-ok/40 rounded font-mono text-xs text-terminal-ok transition-colors disabled:opacity-50"
+            >
+              <Activity className={`w-3.5 h-3.5 ${ingesting ? 'animate-spin' : ''}`} />
+              <span>{ingesting ? 'SNIFFING...' : 'CAPTURE LIVE TRAFFIC'}</span>
+            </button>
             <button
               onClick={triggerIngestSample}
               disabled={ingesting}
