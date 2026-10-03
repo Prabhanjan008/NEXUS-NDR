@@ -171,3 +171,150 @@ def get_isolation_forest_results(
             detail=f"Failed to fetch anomaly results: {str(e)}",
         )
 
+
+# =========================================================================
+# Phase 9: Baseline & Anomaly Threshold Calibration Endpoints
+# =========================================================================
+
+class RunCalibrationRequest(BaseModel):
+    strategy: str = Field("quantile", description="Calibration strategy: 'quantile' or 'model_derived'")
+    percentile: float = Field(97.0, ge=50.0, le=99.99, description="Quantile cutoff percentile (e.g. 97.0 for 3% anomaly rate)")
+    model_version: Optional[str] = Field(None, description="Target model version (defaults to active model)")
+    calibration_version: str = Field("calibration_v1", description="Identifier for this calibration run artifact")
+    min_scoring_samples: int = Field(100, ge=10, description="Minimum LIVE samples required to permit calibration")
+
+
+@router.post("/calibration/run")
+def run_anomaly_calibration(
+    request: Optional[RunCalibrationRequest] = None,
+    db: Session = Depends(get_db),
+) -> Dict[str, Any]:
+    """
+    Executes Phase 9 baseline and threshold calibration against real LIVE flow observations.
+    Computes distribution percentiles, evaluates alert fatigue across candidate cutoffs,
+    and establishes a defensible, versioned anomaly decision boundary.
+    """
+    from app.services.calibration_service import calibration_service, CalibrationRunConfig
+    try:
+        req = request or RunCalibrationRequest()
+        cfg = CalibrationRunConfig(
+            strategy=req.strategy,
+            percentile=req.percentile,
+            model_version=req.model_version,
+            calibration_version=req.calibration_version,
+            min_scoring_samples=req.min_scoring_samples,
+        )
+        return calibration_service.run_calibration(config=cfg, db=db)
+    except ValueError as ve:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=str(ve),
+        )
+    except RuntimeError as re:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=str(re),
+        )
+    except Exception as e:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"Failed to execute threshold calibration: {str(e)}",
+        )
+
+
+@router.get("/calibration/status")
+def get_calibration_status(db: Session = Depends(get_db)) -> Dict[str, Any]:
+    """
+    Returns the current operational status of the active calibration layer.
+    """
+    from app.services.calibration_service import calibration_service
+    try:
+        return calibration_service.get_calibration_status(db=db)
+    except Exception as e:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"Failed to fetch calibration status: {str(e)}",
+        )
+
+
+@router.get("/calibration/summary")
+def get_calibration_summary(
+    calibration_version: Optional[str] = Query(None, description="Filter by calibration version (defaults to active)"),
+    db: Session = Depends(get_db),
+) -> Dict[str, Any]:
+    """
+    Provides comprehensive score distribution statistics, alert fatigue analysis, and threshold metadata.
+    """
+    from app.services.calibration_service import calibration_service
+    try:
+        return calibration_service.get_calibration_summary(calibration_version=calibration_version, db=db)
+    except Exception as e:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"Failed to fetch calibration summary: {str(e)}",
+        )
+
+
+@router.get("/calibration/distribution")
+def get_score_distribution(
+    calibration_version: Optional[str] = Query(None, description="Filter by calibration version (defaults to active)"),
+    db: Session = Depends(get_db),
+) -> Dict[str, Any]:
+    """
+    Returns score distribution percentiles (P25 to P99, IQR) and category baselines for real LIVE data.
+    """
+    from app.services.calibration_service import calibration_service
+    try:
+        return calibration_service.get_score_distribution(calibration_version=calibration_version, db=db)
+    except Exception as e:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"Failed to fetch score distribution: {str(e)}",
+        )
+
+
+@router.get("/calibration/thresholds")
+def get_calibration_thresholds(
+    calibration_version: Optional[str] = Query(None, description="Filter by calibration version (defaults to active)"),
+    db: Session = Depends(get_db),
+) -> Dict[str, Any]:
+    """
+    Returns alert fatigue analysis and candidate thresholds evaluated against the actual LIVE score distribution.
+    """
+    from app.services.calibration_service import calibration_service
+    try:
+        return calibration_service.get_threshold_analysis(calibration_version=calibration_version, db=db)
+    except Exception as e:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"Failed to fetch threshold analysis: {str(e)}",
+        )
+
+
+@router.get("/calibration/results")
+def get_calibrated_results(
+    calibration_version: Optional[str] = Query(None, description="Filter by calibration version (defaults to active)"),
+    status_filter: Optional[str] = Query(None, description="Filter by status: 'ANOMALOUS' or 'NORMAL'"),
+    limit: int = Query(50, ge=1, le=1000, description="Maximum number of records to return"),
+    offset: int = Query(0, ge=0, description="Record pagination offset"),
+    db: Session = Depends(get_db),
+) -> Dict[str, Any]:
+    """
+    Returns paginated calibrated anomaly decisions with objective contextual explanations.
+    """
+    from app.services.calibration_service import calibration_service
+    try:
+        return calibration_service.get_calibrated_results(
+            calibration_version=calibration_version,
+            status_filter=status_filter,
+            limit=limit,
+            offset=offset,
+            db=db,
+        )
+    except Exception as e:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"Failed to fetch calibrated results: {str(e)}",
+        )
+
+

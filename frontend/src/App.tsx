@@ -624,6 +624,65 @@ export default function App() {
       } catch (e: any) {
         output = <div className="text-xs font-mono text-terminal-high">ML Train error: {e.message}</div>;
       }
+    } else if (cleanCmd === 'nexus calibrate' || cleanCmd === 'calibrate') {
+      try {
+        output = <div className="text-xs font-mono text-zinc-400">Executing Phase 9 score baseline & threshold calibration against real LIVE observations...</div>;
+        setCommandHistory((prev) => [...prev, { cmd: commandInput, output }]);
+
+        const res = await fetch('/api/ml/calibration/run', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            strategy: 'quantile',
+            percentile: 97.0,
+            calibration_version: 'calibration_v1',
+          }),
+        });
+        const d = await res.json();
+        if (!res.ok) throw new Error(d.detail || 'Calibration run failed');
+
+        const st = d.score_statistics || {};
+
+        output = (
+          <div className="text-xs font-mono space-y-1 text-zinc-300 border-l-2 border-terminal-ok pl-2 my-1">
+            <div className="text-terminal-ok font-semibold">================================================</div>
+            <div className="text-white font-bold">NEXUS-NDR — ANOMALY CALIBRATION</div>
+            <div className="text-terminal-ok font-semibold">================================================</div>
+            <div className="pt-0.5 text-zinc-400">Model:</div>
+            <div className="text-white font-semibold">{d.model_version}</div>
+            <div className="pt-0.5 text-zinc-400">Calibration:</div>
+            <div className="text-emerald-400 font-semibold">{d.calibration_version}</div>
+            <div className="pt-0.5 text-zinc-400">LIVE observations:</div>
+            <div className="text-white font-semibold">{d.live_observations}</div>
+            <div className="pt-0.5 text-zinc-400">Score minimum:</div>
+            <div className="text-zinc-200">{st.minimum}</div>
+            <div className="pt-0.5 text-zinc-400">Score maximum:</div>
+            <div className="text-zinc-200">{st.maximum}</div>
+            <div className="pt-0.5 text-zinc-400">Score median:</div>
+            <div className="text-zinc-200">{st.median}</div>
+            <div className="pt-0.5 text-zinc-400">P95:</div>
+            <div className="text-zinc-200">{st.p95}</div>
+            <div className="pt-0.5 text-zinc-400">P97:</div>
+            <div className="text-zinc-200">{st.p97}</div>
+            <div className="pt-0.5 text-zinc-400">P98:</div>
+            <div className="text-zinc-200">{st.p98}</div>
+            <div className="pt-0.5 text-zinc-400">P99:</div>
+            <div className="text-zinc-200">{st.p99}</div>
+            <div className="pt-0.5 text-zinc-400">Selected strategy:</div>
+            <div className="text-white font-semibold">{d.selected_strategy}</div>
+            <div className="pt-0.5 text-zinc-400">Selected threshold:</div>
+            <div className="text-amber-400 font-semibold">{d.selected_threshold}</div>
+            <div className="pt-0.5 text-zinc-400">Flows above threshold:</div>
+            <div className="text-white font-semibold">{d.flows_above_threshold}</div>
+            <div className="pt-0.5 text-zinc-400">Percentage above threshold:</div>
+            <div className="text-emerald-400 font-semibold">{d.percentage_above_threshold}%</div>
+            <div className="text-terminal-ok font-semibold">================================================</div>
+          </div>
+        );
+        await fetchData();
+      } catch (e: any) {
+        output = <div className="text-xs font-mono text-terminal-high">Calibration error: {e.message}</div>;
+      }
     } else if (cleanCmd === 'nexus ingest' || cleanCmd === 'ingest' || cleanCmd === 'nexus capture' || cleanCmd === 'capture') {
       await triggerCaptureLive();
       setCommandInput('');
@@ -636,6 +695,7 @@ export default function App() {
       output = (
         <div className="text-xs font-mono text-zinc-400 space-y-1">
           <div>AVAILABLE COMMANDS:</div>
+          <div>  <span className="text-white font-semibold">nexus calibrate</span>      - Calibrate score baseline and anomaly decision thresholds</div>
           <div>  <span className="text-white font-semibold">nexus ml-train</span>       - Train Isolation Forest model on real LIVE flow records</div>
           <div>  <span className="text-white font-semibold">nexus features</span>       - Phase 7 Real Live ML feature pipeline & statistics</div>
           <div>  <span className="text-white font-semibold">nexus live-monitor</span>   - Continuous real live flow engine (start/stop/status)</div>
@@ -643,6 +703,7 @@ export default function App() {
           <div>  <span className="text-white font-semibold">nexus packet-capture</span> - Capture real Python packets via Scapy</div>
           <div>  <span className="text-white font-semibold">nexus interfaces</span>     - List detected host network interfaces</div>
           <div>  <span className="text-white font-semibold">nexus capture</span>        - Sniff and ingest LIVE host network traffic</div>
+
           <div>  <span className="text-white font-semibold">nexus status</span>         - System status and subsystem health</div>
           <div>  <span className="text-white font-semibold">nexus traffic</span>        - Live network traffic telemetry</div>
           <div>  <span className="text-white font-semibold">nexus devices</span>        - List monitored enterprise assets</div>

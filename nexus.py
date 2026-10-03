@@ -165,6 +165,52 @@ def cmd_ml_train(args):
     finally:
         db.close()
 
+def cmd_calibrate(args):
+    from app.services.calibration_service import calibration_service, CalibrationRunConfig
+    cfg = CalibrationRunConfig(
+        strategy=args.strategy,
+        percentile=args.percentile,
+        model_version=args.model,
+        calibration_version=args.version,
+    )
+    try:
+        result = calibration_service.run_calibration(config=cfg)
+        st = result["score_statistics"]
+        print("\n" + "=" * 48)
+        print("NEXUS-NDR — ANOMALY CALIBRATION")
+        print("=" * 48 + "\n")
+        print("Model:")
+        print(result["model_version"] + "\n")
+        print("Calibration:")
+        print(result["calibration_version"] + "\n")
+        print("LIVE observations:")
+        print(f"{result['live_observations']}\n")
+        print("Score minimum:")
+        print(f"{st['minimum']:.4f}\n")
+        print("Score maximum:")
+        print(f"{st['maximum']:.4f}\n")
+        print("Score median:")
+        print(f"{st['median']:.4f}\n")
+        print("P95:")
+        print(f"{st['p95']:.4f}\n")
+        print("P97:")
+        print(f"{st['p97']:.4f}\n")
+        print("P98:")
+        print(f"{st['p98']:.4f}\n")
+        print("P99:")
+        print(f"{st['p99']:.4f}\n")
+        print("Selected strategy:")
+        print(f"{result['selected_strategy']}\n")
+        print("Selected threshold:")
+        print(f"{result['selected_threshold']:.4f}\n")
+        print("Flows above threshold:")
+        print(f"{result['flows_above_threshold']}\n")
+        print("Percentage above threshold:")
+        print(f"{result['percentage_above_threshold']:.2f}%\n")
+        print("=" * 48 + "\n")
+    except Exception as e:
+        print(f"\n[ERROR] Anomaly calibration failed: {e}\n")
+
 def main():
     parser = argparse.ArgumentParser(prog="nexus", description="NEXUS-NDR Command Line Interface")
     subparsers = parser.add_subparsers(dest="command", help="Available commands")
@@ -207,9 +253,19 @@ def main():
     p_train.add_argument("-v", "--version", type=str, default="iso_forest_v1", help="Model artifact version (default: iso_forest_v1)")
     p_train.set_defaults(func=cmd_ml_train)
 
+    # calibrate (Phase 9)
+    p_cal = subparsers.add_parser("calibrate", help="Calibrate score baseline and anomaly decision thresholds")
+    p_cal.add_argument("-m", "--model", type=str, default="iso_forest_v1", help="Target model version (default: iso_forest_v1)")
+    p_cal.add_argument("-s", "--strategy", type=str, default="quantile", choices=["quantile", "model_derived"], help="Threshold strategy (default: quantile)")
+    p_cal.add_argument("-p", "--percentile", type=float, default=97.0, help="Quantile cutoff percentile (default: 97.0)")
+    p_cal.add_argument("-v", "--version", type=str, default="calibration_v1", help="Calibration artifact version (default: calibration_v1)")
+    p_cal.set_defaults(func=cmd_calibrate)
+
+
     # status
     p_st = subparsers.add_parser("status", help="System health status")
     p_st.set_defaults(func=cmd_status)
+
 
     args = parser.parse_args()
     if hasattr(args, "func"):
