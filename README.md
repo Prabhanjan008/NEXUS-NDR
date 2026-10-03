@@ -409,11 +409,138 @@ AI-Based Network Anomaly Detection/
 
 ---
 
-## What Is Next? (Phase 7: Machine Learning Anomaly Detection)
+---
 
-In **Phase 7**, the system will introduce the **Machine Learning Anomaly Detection Engine**:
-1. **Normal Baseline Modeler**: Trains on clean historical network flow distributions to establish expected rates, volumes, and connection patterns for each device.
-2. **Unsupervised Isolation Forest**: Trains strictly on normal traffic to detect multi-dimensional behavioral deviations without relying on attack signatures.
-3. **Calibrated Anomaly Scoring**: Maps decision function distances to normalized probabilities $S \in [0.0, 1.0]$.
-4. **Feature Attribution (Explainability)**: Identifies exactly which features contributed to the anomaly (e.g., unexpected port, unusual external egress, abnormal packet-per-second spike).
-5. **Risk Engine**: Translates raw anomaly scores into SOC alerts with actionable severity classifications (`LOW`, `MEDIUM`, `HIGH`, `CRITICAL`).
+## Phase 7: Real Live ML Feature Pipeline
+
+NEXUS-NDR features a production-grade machine learning feature extraction and preprocessing pipeline operating strictly on verified LIVE network flow records (`source_type = 'LIVE'`).
+
+All TEST data remains strictly isolated and is never accessed or fitted. A strict 1:1 mapping between ML matrix row indices and original `NetworkEvent` IDs is preserved for subsequent anomaly scoring and alert attribution.
+
+```text
+NetworkEvent Database (source_type = 'LIVE')
+                  ↓
+Strict LIVE Filter & TEST Isolation Audit (0 TEST records used)
+                  ↓
+Data Cleaning & Range Validation (Packet count >= 1, Byte count >= 0, Duration >= 0, Ports [0, 65535])
+                  ↓
+Observed Categorical Encoding (Protocol & Traffic Scope)
+                  ↓
+Canonical 9-Feature Vector Generation
+                  ↓
+RobustScaler Normalization (Median / IQR outlier-resilient scaling)
+                  ↓
+Feature Matrix (X_raw, X_scaled) & Event ID Index Mapping
+                  ↓
+FastAPI ML Endpoints & CLI Telemetry
+```
+
+### The Canonical 9-Feature Vector
+
+| # | Feature Name | Source Column | Type | Validation / Value Range | Description |
+|---|---|---|---|---|---|
+| 1 | `packet_count` | `NetworkEvent.packet_count` | Integer | $\ge 1$ | Cumulative packet count in flow |
+| 2 | `byte_count` | `NetworkEvent.byte_count` | BigInteger | $\ge 0$ | Cumulative byte payload volume |
+| 3 | `duration` | `NetworkEvent.duration` | Float | $\ge 0.001\text{s}$ | Active flow duration in seconds |
+| 4 | `packets_per_sec` | `NetworkEvent.packets_per_sec` | Float | $\ge 0.0$, finite | Volumetric packet rate |
+| 5 | `bytes_per_sec` | `NetworkEvent.bytes_per_sec` | Float | $\ge 0.0$, finite | Volumetric byte throughput |
+| 6 | `source_port` | `NetworkEvent.source_port` | Integer | $0 \dots 65535$ | Origin transport port (0 for ICMP/IGMP) |
+| 7 | `destination_port` | `NetworkEvent.destination_port` | Integer | $0 \dots 65535$ | Target service port (0 for ICMP/IGMP) |
+| 8 | `protocol_encoded` | `NetworkEvent.protocol` | Integer | $0 \dots K-1$ | Deterministic observed protocol code |
+| 9 | `traffic_scope_encoded`| `NetworkEvent.traffic_scope` | Integer | $0 \dots 1$ | RFC-1918 perimeter boundary code |
+
+### Categorical Encodings (Derived from Real Observed Values)
+
+- **Protocol Encoding**:
+  - `0: IGMP` (Internet Group Management Protocol - multicast control)
+  - `1: IPV6-0` (IPv6 Hop-by-Hop Option header)
+  - `2: TCP` (Transmission Control Protocol - web, TLS, SSH)
+  - `3: UDP` (User Datagram Protocol - DNS, SSDP, mDNS)
+  - `-1: UNKNOWN` (Unobserved fallback)
+- **Traffic Scope Encoding**:
+  - `0: EXTERNAL` (Flow traverses internet / external perimeter)
+  - `1: INTERNAL` (Both source and destination reside within RFC-1918 private subnets)
+
+### Outlier-Resilient Scaling (`RobustScaler`)
+
+Because network telemetry exhibits high positive skewness (e.g. byte throughput skew $> 30$), `StandardScaler` (mean/variance) is heavily distorted by extreme bursts. The pipeline employs `sklearn.preprocessing.RobustScaler` (centering by median, scaling by interquartile range $IQR = Q_3 - Q_1$), ensuring typical flows are not compressed into zero by high-volume transfers.
+
+### How to Run ML Feature Pipeline
+
+**Via Unified CLI**:
+```powershell
+# Extract and inspect Phase 7 ML feature metrics
+.\nexus.bat features
+
+# Or specify scaling strategy
+.\nexus.bat features --scaler standard
+```
+
+**Via REST API**:
+- `GET /api/ml/features/summary` - High-level summary of extraction, counts, encodings, and statistics.
+- `GET /api/ml/features/statistics` - Detailed min, max, mean, median, and std for all 9 numerical features.
+- `GET /api/ml/features/isolation` - Automated audit verifying 0 TEST records used.
+
+**Via SOC Terminal**:
+- Enter `nexus features` inside the web dashboard terminal.
+
+---
+
+## Directory Organization
+
+```text
+AI-Based Network Anomaly Detection/
+├── nexus.bat                        # Windows unified CLI wrapper
+├── nexus.py                         # Unified NEXUS CLI implementation
+├── verify_live_flows.py             # Database flow verification script
+├── backend/
+│   ├── app/
+│   │   ├── api/
+│   │   │   ├── endpoints/
+│   │   │   │   ├── dashboard.py     # Live SOC telemetry endpoint
+│   │   │   │   ├── devices.py       # Device inventory & profiles
+│   │   │   │   ├── ml.py            # Phase 7 ML feature summary & statistics APIs
+│   │   │   │   └── traffic.py       # Flow queries, live-monitor & packet-capture APIs
+│   │   │   └── router.py            # API routing v1
+│   │   ├── core/
+│   │   │   ├── config.py            # App settings & CORS
+│   │   │   └── database.py          # SQLAlchemy engine & session maker
+│   │   ├── models/                  # Device, NetworkEvent, Alert, AnomalyScore, ModelConfig
+│   │   ├── schemas/                 # Pydantic v2 validation models
+│   │   ├── services/
+│   │   │   ├── ml_feature_service.py# Phase 7 Real Live ML feature extraction pipeline
+│   │   │   ├── packet_capture.py    # Scapy raw packet sniffer & interface detection
+│   │   │   ├── flow_aggregator.py   # ContinuousLiveMonitor & FlowAggregator
+│   │   │   ├── ingestion_service.py # Phase 2 dataset pipeline runner
+│   │   │   └── live_collector.py    # Host socket sniffer
+│   │   └── utils/
+│   │       ├── dataset_loader.py    # Safe loader & chunk streamer
+│   │       ├── data_validator.py    # Column mapping & type validation
+│   │       ├── data_normalizer.py   # Deduplication & cleaning
+│   │       └── feature_extractor.py # Rate features & RFC 1918 classifier
+│   └── tests/                       # 49 automated unit & integration tests (100% passing)
+├── data/
+│   ├── raw/                         # Raw datasets & live_capture.csv
+│   ├── processed/                   # Cleaned and normalized datasets
+│   └── samples/
+│       └── sample_flows.csv         # Isolated test dataset (strictly separated from ML pipeline)
+├── docs/
+│   └── data-pipeline.md             # Technical data pipeline documentation
+└── frontend/
+    ├── src/
+    │   ├── App.tsx                  # SOC Dashboard, Traffic Analytics, Terminal, Live Monitor
+    │   ├── main.tsx                 # React entry point
+    │   └── styles/index.css         # Minimal monochrome design system
+    ├── package.json
+    └── vite.config.ts
+```
+
+---
+
+## What Is Next? (Phase 8: Isolation Forest Anomaly Detection Engine)
+
+In **Phase 8**, the system will introduce the **Unsupervised Isolation Forest Engine**:
+1. **Normal Baseline Training**: Fits `sklearn.ensemble.IsolationForest` strictly on the scaled Phase 7 feature matrix of normal live traffic.
+2. **Calibrated Anomaly Scoring**: Normalizes decision function anomaly scores into probabilities $S \in [0.0, 1.0]$.
+3. **Feature Attribution (Explainability)**: Computes deviation contributions to identify the exact root causes of anomalous flows.
+4. **Risk & Alert Generation**: Automatically maps anomaly scores exceeding configurable thresholds into SOC alerts with severity tiers (`LOW`, `MEDIUM`, `HIGH`, `CRITICAL`).

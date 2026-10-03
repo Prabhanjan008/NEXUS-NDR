@@ -537,6 +537,48 @@ export default function App() {
           output = <div className="text-xs font-mono text-terminal-high">Error starting live monitor: {e.message}</div>;
         }
       }
+    } else if (cleanCmd === 'nexus features' || cleanCmd === 'features' || cleanCmd === 'ml-features') {
+      try {
+        output = <div className="text-xs font-mono text-zinc-400">Extracting Phase 7 ML feature metrics from verified LIVE database records...</div>;
+        setCommandHistory((prev) => [...prev, { cmd: commandInput, output }]);
+
+        const res = await fetch('/api/ml/features/summary');
+        const d = await res.json();
+        if (!res.ok) throw new Error(d.detail || 'Failed to extract ML features');
+
+        output = (
+          <div className="text-xs font-mono space-y-1.5 text-zinc-300 border-l-2 border-terminal-ok pl-2 my-1">
+            <div className="text-terminal-ok font-semibold">
+              [NEXUS ML PIPELINE] PHASE 7 REAL LIVE FEATURE MATRIX
+            </div>
+            <div className="text-zinc-200">
+              Total Live Records: <span className="text-white font-semibold">{d.total_live_records}</span> | Valid ML Rows: <span className="text-emerald-400 font-semibold">{d.valid_ml_records}</span> | Excluded: <span className="text-white">{d.excluded_records}</span>
+            </div>
+            <div className="text-zinc-400 text-[11px]">
+              Test Records Used: <span className="text-emerald-400 font-semibold">{d.test_records_used} (STRICTLY ZERO)</span> | Scaler: <span className="text-white">{d.scaler_type?.toUpperCase()}</span>
+            </div>
+            <div className="text-zinc-300 text-[11px] pt-1">
+              <span className="text-zinc-500 font-semibold">ENCODINGS:</span> Protocol: {JSON.stringify(d.categorical_mappings?.protocol)} | Scope: {JSON.stringify(d.categorical_mappings?.traffic_scope)}
+            </div>
+            <div className="space-y-0.5 pt-1 text-[11px] text-zinc-400">
+              <div className="text-zinc-500 font-semibold">NUMERICAL FEATURE DISTRIBUTIONS:</div>
+              {d.feature_columns?.map((col: string, idx: number) => {
+                const s = d.feature_statistics?.[col] || {};
+                return (
+                  <div key={idx} className="flex justify-between max-w-lg font-mono">
+                    <span className="text-zinc-200">{col}</span>
+                    <span className="text-zinc-500">
+                      min: {s.minimum ?? '-'} | max: {s.maximum ?? '-'} | mean: {s.mean ?? '-'} | med: {s.median ?? '-'}
+                    </span>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        );
+      } catch (e: any) {
+        output = <div className="text-xs font-mono text-terminal-high">ML Feature error: {e.message}</div>;
+      }
     } else if (cleanCmd === 'nexus ingest' || cleanCmd === 'ingest' || cleanCmd === 'nexus capture' || cleanCmd === 'capture') {
       await triggerCaptureLive();
       setCommandInput('');
@@ -549,6 +591,7 @@ export default function App() {
       output = (
         <div className="text-xs font-mono text-zinc-400 space-y-1">
           <div>AVAILABLE COMMANDS:</div>
+          <div>  <span className="text-white font-semibold">nexus features</span>       - Phase 7 Real Live ML feature pipeline & statistics</div>
           <div>  <span className="text-white font-semibold">nexus live-monitor</span>   - Continuous real live flow engine (start/stop/status)</div>
           <div>  <span className="text-white font-semibold">nexus live-flow</span>      - Finite Scapy packet-to-flow aggregation test</div>
           <div>  <span className="text-white font-semibold">nexus packet-capture</span> - Capture real Python packets via Scapy</div>

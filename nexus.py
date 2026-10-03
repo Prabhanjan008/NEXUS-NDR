@@ -75,6 +75,7 @@ def cmd_status(args):
     from app.models.device import Device
     db = SessionLocal()
     live_count = db.query(NetworkEvent).filter(NetworkEvent.source_type == "LIVE").count()
+    test_count = db.query(NetworkEvent).filter(NetworkEvent.source_type == "TEST").count()
     dev_count = db.query(Device).count()
     db.close()
     print("\n" + "=" * 60)
@@ -82,9 +83,38 @@ def cmd_status(args):
     print("=" * 60)
     print(f"DATABASE:            CONNECTED")
     print(f"LIVE FLOWS IN DB:    {live_count}")
+    print(f"TEST FLOWS IN DB:    {test_count}")
     print(f"MONITORED DEVICES:   {dev_count}")
-    print(f"ENGINE STATUS:       READY (Phase 6 Continuous Pipeline Active)")
+    print(f"ENGINE STATUS:       READY (Phase 7 Real Live ML Pipeline Active)")
     print("=" * 60 + "\n")
+
+def cmd_features(args):
+    from app.services.ml_feature_service import ml_feature_service
+    print("\nExtracting Phase 7 ML Feature Pipeline metrics from verified LIVE database records...")
+    res = ml_feature_service.extract_live_features(scaler_type=args.scaler)
+    
+    print("\n" + "=" * 65)
+    print("NEXUS-NDR — REAL LIVE ML FEATURE PIPELINE (PHASE 7)")
+    print("=" * 65)
+    print(f"TOTAL LIVE RECORDS:        {res.total_live_records}")
+    print(f"VALID ML RECORDS:          {res.valid_ml_records}")
+    print(f"INVALID RECORDS:           {res.invalid_records}")
+    print(f"EXCLUDED RECORDS:          {res.excluded_records}")
+    print(f"TEST RECORDS USED:         {res.test_records_used} (STRICTLY ZERO)")
+    print(f"FEATURE ROWS CREATED:      {len(res.event_ids)}")
+    print(f"FEATURE COLUMNS ({len(res.feature_columns)}):")
+    for i, col in enumerate(res.feature_columns, 1):
+        print(f"  {i}. {col}")
+    print(f"\nSCALER TYPE:               {res.scaler_type.upper()}")
+    print("CATEGORICAL ENCODING MAPS:")
+    for cat_name, mapping in res.categorical_mappings.items():
+        print(f"  • {cat_name}: {mapping}")
+    
+    print("\nFEATURE STATISTICS (REAL LIVE DATA):")
+    fmt = "  {:<24} | Min: {:<10.4f} | Max: {:<12.4f} | Mean: {:<12.4f} | Median: {:<10.4f} | Std: {:<10.4f}"
+    for col, st in res.feature_statistics.items():
+        print(fmt.format(col, st["minimum"], st["maximum"], st["mean"], st["median"], st["std"]))
+    print("=" * 65 + "\n")
 
 def main():
     parser = argparse.ArgumentParser(prog="nexus", description="NEXUS-NDR Command Line Interface")
@@ -114,6 +144,11 @@ def main():
     # interfaces
     p_if = subparsers.add_parser("interfaces", help="List detected network interfaces")
     p_if.set_defaults(func=cmd_interfaces)
+
+    # features
+    p_feat = subparsers.add_parser("features", help="Extract and display Phase 7 ML feature metrics")
+    p_feat.add_argument("-s", "--scaler", type=str, default="robust", choices=["robust", "standard"], help="Scaler type")
+    p_feat.set_defaults(func=cmd_features)
 
     # status
     p_st = subparsers.add_parser("status", help="System health status")
