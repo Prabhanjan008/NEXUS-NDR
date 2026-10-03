@@ -41,12 +41,17 @@ def list_devices(
     page: int = Query(1, ge=1, description="Page number"),
     limit: int = Query(50, ge=1, le=200, description="Items per page"),
     search: Optional[str] = Query(None, description="Search by IP, hostname, or Device ID"),
+    source_type: Optional[str] = Query("LIVE", description="Filter by source type: LIVE, TEST, or ALL"),
     db: Session = Depends(get_db),
 ):
     """
     Retrieves the monitored enterprise device inventory with real aggregated metrics.
+    Defaults to LIVE production devices.
     """
     query = db.query(Device)
+
+    if source_type and source_type.upper() != "ALL":
+        query = query.filter(Device.source_type == source_type.upper())
 
     if search:
         s = f"%{search.strip()}%"

@@ -16,6 +16,7 @@ class NetworkEventBase(BaseModel):
     bytes_per_sec: float = 0.0
     traffic_scope: str = "INTERNAL"
     is_external: bool = False
+    source_type: str = "LIVE"
 
 
 class NetworkEventCreate(NetworkEventBase):

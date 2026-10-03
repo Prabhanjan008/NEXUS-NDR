@@ -71,6 +71,7 @@ interface NetworkEvent {
   duration_ms: number;
   traffic_scope: string;
   is_external: boolean;
+  source_type?: string;
 }
 
 function formatBytes(bytes: number): string {
@@ -284,8 +285,8 @@ export default function App() {
       } catch (e: any) {
         output = <div className="text-xs font-mono text-terminal-high">Failed to query devices: {e.message}</div>;
       }
-    } else if (cleanCmd === 'nexus ingest' || cleanCmd === 'ingest') {
-      await triggerIngestSample();
+    } else if (cleanCmd === 'nexus ingest' || cleanCmd === 'ingest' || cleanCmd === 'nexus capture' || cleanCmd === 'capture') {
+      await triggerCaptureLive();
       setCommandInput('');
       return;
     } else if (cleanCmd === 'clear') {
@@ -300,7 +301,6 @@ export default function App() {
           <div>  <span className="text-white font-semibold">nexus status</span>   - System status and subsystem health</div>
           <div>  <span className="text-white font-semibold">nexus traffic</span>  - Live network traffic telemetry</div>
           <div>  <span className="text-white font-semibold">nexus devices</span>  - List monitored enterprise assets</div>
-          <div>  <span className="text-white font-semibold">nexus ingest</span>   - Trigger sample dataset ingestion</div>
           <div>  <span className="text-white font-semibold">clear</span>          - Clear console buffer</div>
           <div>  <span className="text-white font-semibold">help</span>           - Show this help menu</div>
         </div>
@@ -399,15 +399,15 @@ export default function App() {
               className="flex items-center space-x-2 px-3.5 py-1.5 bg-emerald-950/40 hover:bg-emerald-900/40 border border-terminal-ok/40 rounded font-mono text-xs text-terminal-ok transition-colors disabled:opacity-50"
             >
               <Activity className={`w-3.5 h-3.5 ${ingesting ? 'animate-spin' : ''}`} />
-              <span>{ingesting ? 'SNIFFING...' : 'CAPTURE LIVE TRAFFIC'}</span>
+              <span>{ingesting ? 'SNIFFING REAL TRAFFIC...' : 'CAPTURE LIVE TRAFFIC'}</span>
             </button>
             <button
-              onClick={triggerIngestSample}
-              disabled={ingesting}
-              className="flex items-center space-x-2 px-3.5 py-1.5 bg-zinc-800 hover:bg-zinc-700 border border-terminal-border rounded font-mono text-xs text-white transition-colors disabled:opacity-50"
+              onClick={fetchData}
+              disabled={loading}
+              className="flex items-center space-x-2 px-3 py-1.5 bg-zinc-900 hover:bg-zinc-800 border border-terminal-border rounded font-mono text-xs text-zinc-300 transition-colors disabled:opacity-50"
             >
-              <Play className={`w-3.5 h-3.5 ${ingesting ? 'animate-spin' : ''}`} />
-              <span>{ingesting ? 'INGESTING...' : 'RUN INGESTION JOB'}</span>
+              <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
+              <span>REFRESH</span>
             </button>
           </div>
         </div>
@@ -558,7 +558,7 @@ export default function App() {
                     ) : (
                       <tr>
                         <td colSpan={5} className="py-4 text-center text-zinc-600">
-                          No devices registered. Click "RUN INGESTION JOB" above to process flow telemetry.
+                          No live devices registered yet. Click "CAPTURE LIVE TRAFFIC" above to sniff active network flows.
                         </td>
                       </tr>
                     )}
@@ -712,6 +712,7 @@ export default function App() {
                       <th className="py-2">DESTINATION IP:PORT</th>
                       <th className="py-2">PROTO</th>
                       <th className="py-2">SCOPE</th>
+                      <th className="py-2">TYPE</th>
                       <th className="py-2 text-right">PACKETS</th>
                       <th className="py-2 text-right">BYTES</th>
                     </tr>
@@ -741,6 +742,11 @@ export default function App() {
                               {ev.traffic_scope}
                             </span>
                           </td>
+                          <td className="py-1.5">
+                            <span className="text-[10px] px-1.5 py-0.2 border rounded border-emerald-900 text-terminal-ok bg-emerald-950/30">
+                              {ev.source_type || 'LIVE'}
+                            </span>
+                          </td>
                           <td className="py-1.5 text-right text-zinc-400">
                             {ev.packet_count.toLocaleString()}
                           </td>
@@ -751,8 +757,8 @@ export default function App() {
                       ))
                     ) : (
                       <tr>
-                        <td colSpan={7} className="py-6 text-center text-zinc-600">
-                          No matching network events found.
+                        <td colSpan={8} className="py-6 text-center text-zinc-600">
+                          No matching live network events found. Click "CAPTURE LIVE TRAFFIC" above to capture live host sockets.
                         </td>
                       </tr>
                     )}

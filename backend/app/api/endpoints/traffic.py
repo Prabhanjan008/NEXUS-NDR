@@ -16,8 +16,9 @@ router = APIRouter(prefix="/traffic", tags=["Traffic Analytics & Ingestion"])
 
 
 class IngestRequest(BaseModel):
-    file_path: str = Field(default="data/samples/sample_flows.csv", description="Path to network-flow CSV file")
+    file_path: str = Field(..., description="Path to network-flow CSV file")
     dataset_type: Optional[str] = Field(default=None, description="Schema profile: CIC-IDS2017, standard, zeek, or generic")
+    source_type: Optional[str] = Field(default=None, description="Data origin: LIVE or TEST")
 
 
 class IngestResponse(BaseModel):
@@ -36,7 +37,11 @@ def trigger_ingest(request: IngestRequest, db: Session = Depends(get_db)):
     """
     service = IngestionService(db=db)
     try:
-        result = service.run_pipeline(file_path=request.file_path, dataset_type=request.dataset_type)
+        result = service.run_pipeline(
+            file_path=request.file_path,
+            dataset_type=request.dataset_type,
+            source_type=request.source_type
+        )
         return result
     except Exception as e:
         raise HTTPException(
@@ -48,13 +53,13 @@ def trigger_ingest(request: IngestRequest, db: Session = Depends(get_db)):
 @router.post("/capture-live", response_model=IngestResponse, status_code=status.HTTP_200_OK)
 def capture_live_traffic(db: Session = Depends(get_db)):
     """
-    Captures actual active TCP/UDP network connections from this host machine and ingests them into the database.
+    Captures actual active TCP/UDP network connections from this host machine and ingests them as LIVE traffic.
     """
     from app.services.live_collector import capture_host_network_flows
     try:
         csv_path = capture_host_network_flows("data/raw/live_capture.csv")
         service = IngestionService(db=db)
-        result = service.run_pipeline(csv_path, dataset_type="standard")
+        result = service.run_pipeline(csv_path, dataset_type="standard", source_type="LIVE")
         return result
     except Exception as e:
         raise HTTPException(
@@ -78,13 +83,17 @@ def get_traffic_flows(
     device_id: Optional[str] = Query(None, description="Filter by device ID or source IP"),
     protocol: Optional[str] = Query(None, description="Filter by protocol (TCP, UDP, ICMP)"),
     traffic_scope: Optional[str] = Query(None, description="Filter by scope: INTERNAL or EXTERNAL"),
+    source_type: Optional[str] = Query("LIVE", description="Filter by source type: LIVE, TEST, or ALL"),
     db: Session = Depends(get_db),
 ):
     """
     Retrieves paginated network flow records with optional filtering.
+    Defaults to LIVE production traffic only.
     """
     query = db.query(NetworkEvent)
 
+    if source_type and source_type.upper() != "ALL":
+        query = query.filter(NetworkEvent.source_type == source_type.upper())
     if device_id:
         query = query.filter((NetworkEvent.source_device_id == device_id) | (NetworkEvent.source_ip == device_id))
     if protocol:
@@ -108,21 +117,28 @@ def get_traffic_flows(
 
 
 @router.get("/analytics", response_model=Dict[str, Any])
-def get_traffic_analytics(db: Session = Depends(get_db)):
+def get_traffic_analytics(
+    source_type: Optional[str] = Query("LIVE", description="Filter by source type: LIVE, TEST, or ALL"),
+    db: Session = Depends(get_db)
+):
     """
-    Calculates aggregated network traffic metrics:
+    Calculates aggregated network traffic metrics for LIVE production traffic:
     Protocol distribution, internal vs external volumes, and top communicating devices.
     """
-    total_events = db.query(func.count(NetworkEvent.id)).scalar() or 0
-    total_bytes = db.query(func.sum(NetworkEvent.byte_count)).scalar() or 0
-    total_packets = db.query(func.sum(NetworkEvent.packet_count)).scalar() or 0
+    base_query = db.query(NetworkEvent)
+    if source_type and source_type.upper() != "ALL":
+        base_query = base_query.filter(NetworkEvent.source_type == source_type.upper())
 
-    internal_flows = db.query(func.count(NetworkEvent.id)).filter(NetworkEvent.traffic_scope == "INTERNAL").scalar() or 0
-    external_flows = db.query(func.count(NetworkEvent.id)).filter(NetworkEvent.traffic_scope == "EXTERNAL").scalar() or 0
+    total_events = base_query.count()
+    total_bytes = base_query.with_entities(func.sum(NetworkEvent.byte_count)).scalar() or 0
+    total_packets = base_query.with_entities(func.sum(NetworkEvent.packet_count)).scalar() or 0
+
+    internal_flows = base_query.filter(NetworkEvent.traffic_scope == "INTERNAL").count()
+    external_flows = base_query.filter(NetworkEvent.traffic_scope == "EXTERNAL").count()
 
     # Protocol breakdown
     proto_query = (
-        db.query(NetworkEvent.protocol, func.count(NetworkEvent.id))
+        base_query.with_entities(NetworkEvent.protocol, func.count(NetworkEvent.id))
         .group_by(NetworkEvent.protocol)
         .order_by(desc(func.count(NetworkEvent.id)))
         .all()
@@ -131,7 +147,7 @@ def get_traffic_analytics(db: Session = Depends(get_db)):
 
     # Top source devices by byte volume
     top_sources_query = (
-        db.query(NetworkEvent.source_ip, func.count(NetworkEvent.id), func.sum(NetworkEvent.byte_count))
+        base_query.with_entities(NetworkEvent.source_ip, func.count(NetworkEvent.id), func.sum(NetworkEvent.byte_count))
         .group_by(NetworkEvent.source_ip)
         .order_by(desc(func.sum(NetworkEvent.byte_count)))
         .limit(5)
@@ -142,14 +158,14 @@ def get_traffic_analytics(db: Session = Depends(get_db)):
         dev = db.query(Device).filter(Device.ip_address == ip).first()
         top_sources.append({
             "ip": ip,
-            "device_id": dev.device_id if dev and dev.device_id else "UNKNOWN",
+            "device_id": dev.device_id if dev and dev.device_id else f"DEV-{ip.replace('.', '-')}",
             "events": count,
             "total_bytes": int(b_sum or 0)
         })
 
     # Top destination endpoints
     top_dest_query = (
-        db.query(NetworkEvent.destination_ip, func.count(NetworkEvent.id))
+        base_query.with_entities(NetworkEvent.destination_ip, func.count(NetworkEvent.id))
         .group_by(NetworkEvent.destination_ip)
         .order_by(desc(func.count(NetworkEvent.id)))
         .limit(5)

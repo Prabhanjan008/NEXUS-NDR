@@ -109,7 +109,7 @@ def run_live_capture_and_ingest():
     db = SessionLocal()
     try:
         service = IngestionService(db=db)
-        report = service.run_pipeline(csv_path, dataset_type="standard")
+        report = service.run_pipeline(csv_path, dataset_type="standard", source_type="LIVE")
         print("\n[+] Ingestion of actual live network flows completed successfully!")
         print(f"    Stored flows: {report['events_stored']}")
         print(f"    Unique devices: {report['devices_found']}")

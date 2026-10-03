@@ -9,6 +9,7 @@ class DeviceBase(BaseModel):
     hostname: str = Field(..., description="Network hostname")
     device_type: str = Field(..., description="Classification (IOT_GATEWAY, WORKSTATION, SERVER, etc.)")
     status: str = Field("ACTIVE", description="ACTIVE, ISOLATED, INVESTIGATING")
+    source_type: str = Field("LIVE", description="LIVE, TEST")
 
 
 class DeviceCreate(DeviceBase):

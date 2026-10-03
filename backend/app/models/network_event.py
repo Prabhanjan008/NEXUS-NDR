@@ -23,6 +23,7 @@ class NetworkEvent(Base):
     bytes_per_sec = Column(Float, default=0.0, nullable=False)
     traffic_scope = Column(String(16), default="INTERNAL", nullable=False)  # INTERNAL, EXTERNAL, MIXED, UNKNOWN
     is_external = Column(Boolean, default=False, nullable=False)
+    source_type = Column(String(16), default="LIVE", nullable=False, index=True)  # LIVE, TEST
 
     # Relationships
     device = relationship("Device", back_populates="events")

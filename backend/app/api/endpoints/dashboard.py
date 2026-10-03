@@ -12,32 +12,41 @@ router = APIRouter(prefix="/dashboard", tags=["SOC Dashboard Telemetry"])
 
 
 @router.get("/stats", response_model=Dict[str, Any])
-def get_dashboard_stats(db: Session = Depends(get_db)):
+def get_dashboard_stats(
+    source_type: str = "LIVE",
+    db: Session = Depends(get_db)
+):
     """
-    Returns real, computed SOC statistics directly from PostgreSQL / SQLite:
-    Devices, Network Events, Volume, Ingestion state, and ML component status.
+    Returns real, computed SOC statistics directly from PostgreSQL / SQLite.
+    In production, strictly aggregates LIVE network traffic flows.
     """
-    devices_count = db.query(func.count(Device.id)).scalar() or 0
-    events_count = db.query(func.count(NetworkEvent.id)).scalar() or 0
-    total_bytes = db.query(func.sum(NetworkEvent.byte_count)).scalar() or 0
-    total_packets = db.query(func.sum(NetworkEvent.packet_count)).scalar() or 0
+    event_query = db.query(NetworkEvent)
+    device_query = db.query(Device)
+    if source_type and source_type.upper() != "ALL":
+        event_query = event_query.filter(NetworkEvent.source_type == source_type.upper())
+        device_query = device_query.filter(Device.source_type == source_type.upper())
 
-    internal_flows = db.query(func.count(NetworkEvent.id)).filter(NetworkEvent.traffic_scope == "INTERNAL").scalar() or 0
-    external_flows = db.query(func.count(NetworkEvent.id)).filter(NetworkEvent.traffic_scope == "EXTERNAL").scalar() or 0
+    devices_count = device_query.count()
+    events_count = event_query.count()
+    total_bytes = event_query.with_entities(func.sum(NetworkEvent.byte_count)).scalar() or 0
+    total_packets = event_query.with_entities(func.sum(NetworkEvent.packet_count)).scalar() or 0
 
-    latest_event = db.query(NetworkEvent.timestamp).order_by(desc(NetworkEvent.timestamp)).first()
-    last_ingestion_ts = latest_event[0].isoformat() if latest_event else None
+    internal_flows = event_query.filter(NetworkEvent.traffic_scope == "INTERNAL").count()
+    external_flows = event_query.filter(NetworkEvent.traffic_scope == "EXTERNAL").count()
+
+    latest_event = event_query.order_by(desc(NetworkEvent.timestamp)).first()
+    last_ingestion_ts = latest_event.timestamp.isoformat() if latest_event and latest_event.timestamp else None
 
     # Top source devices
     top_devices_query = (
-        db.query(Device)
+        device_query
         .order_by(desc(Device.event_count))
         .limit(5)
         .all()
     )
     top_devices = [
         {
-            "device_id": d.device_id or d.hostname,
+            "device_id": d.device_id or f"DEV-{d.ip_address.replace('.', '-')}",
             "ip_address": d.ip_address,
             "event_count": d.event_count,
             "bytes_sent": d.bytes_sent,
@@ -48,6 +57,7 @@ def get_dashboard_stats(db: Session = Depends(get_db)):
 
     return {
         "status": "online",
+        "source_type": source_type.upper() if source_type else "LIVE",
         "devices_count": devices_count,
         "events_count": events_count,
         "total_bytes": int(total_bytes),

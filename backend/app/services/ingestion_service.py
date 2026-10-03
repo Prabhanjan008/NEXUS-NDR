@@ -81,33 +81,40 @@ class IngestionService:
         return SessionLocal()
 
     @staticmethod
-    def generate_device_id(ip_address: str) -> str:
+    def generate_device_id(ip_address: str, source_type: str = "LIVE") -> str:
         """Derives a deterministic, clean device identifier from an IP address."""
-        # Check known mock devices for consistency if IP matches
-        known_map = {
-            "10.0.0.51": "DEV-IOT-07",
-            "10.0.0.121": "DEV-PC-21",
-            "10.0.0.114": "DEV-PC-14",
-            "10.0.0.5": "DEV-SRV-DC01",
-            "10.0.0.30": "DEV-DB-SRV01",
-            "10.0.0.88": "DEV-PRINTER-03",
-        }
-        if ip_address in known_map:
-            return known_map[ip_address]
+        if source_type == "TEST":
+            known_map = {
+                "10.0.0.51": "DEV-IOT-07",
+                "10.0.0.121": "DEV-PC-21",
+                "10.0.0.114": "DEV-PC-14",
+                "10.0.0.5": "DEV-SRV-DC01",
+                "10.0.0.30": "DEV-DB-SRV01",
+                "10.0.0.88": "DEV-PRINTER-03",
+            }
+            if ip_address in known_map:
+                return known_map[ip_address]
 
-        # Deterministic short hash for unknown hosts
-        h = hashlib.md5(ip_address.encode()).hexdigest()[:6].upper()
-        return f"DEV-HOST-{h}"
+        # For LIVE data, derive from clean IP (no fake names)
+        clean_ip = ip_address.replace(".", "-").replace(":", "-")
+        return f"DEV-{clean_ip}"
 
     def run_pipeline(
         self,
         file_path: str,
         dataset_type: Optional[str] = None,
+        source_type: Optional[str] = None,
         batch_size: int = 500,
     ) -> Dict[str, Any]:
         """
         Runs the end-to-end ingestion and feature engineering pipeline on a target CSV.
         """
+        # Determine source_type: explicit or inferred
+        if source_type is None:
+            if "samples" in file_path.lower() or "test" in file_path.lower():
+                source_type = "TEST"
+            else:
+                source_type = "LIVE"
         db = self._get_db()
         should_close = self._external_db is None
 
@@ -168,9 +175,11 @@ class IngestionService:
                     dev.bytes_sent = (dev.bytes_sent or 0) + bytes_sum
                     dev.packets_sent = (dev.packets_sent or 0) + packets_sum
                     dev.unique_destinations = max(dev.unique_destinations or 0, unique_dsts)
+                    if source_type == "LIVE":
+                        dev.source_type = "LIVE"
                     device_lookup[ip] = dev.id
                 else:
-                    dev_id = self.generate_device_id(ip)
+                    dev_id = self.generate_device_id(ip, source_type=source_type)
                     new_dev = Device(
                         id=str(uuid.uuid4()),
                         device_id=dev_id,
@@ -186,13 +195,14 @@ class IngestionService:
                         packets_sent=packets_sum,
                         unique_destinations=unique_dsts,
                         status="ACTIVE",
+                        source_type=source_type,
                     )
                     db.add(new_dev)
                     db.flush()  # obtain persistent id
                     device_lookup[ip] = new_dev.id
 
             db.commit()
-            logger.info(f"Device inventory updated: {len(unique_src_ips)} active devices registered.")
+            logger.info(f"Device inventory updated: {len(unique_src_ips)} active devices registered (source: {source_type}).")
 
             # 6. STORE NETWORK EVENTS IN BATCHES
             event_objects: List[NetworkEvent] = []
@@ -217,6 +227,7 @@ class IngestionService:
                     bytes_per_sec=float(row["bytes_per_sec"]),
                     traffic_scope=row["traffic_scope"],
                     is_external=bool(row["is_external"]),
+                    source_type=source_type,
                 )
                 event_objects.append(event)
 
@@ -235,6 +246,7 @@ class IngestionService:
 
             # 7. GENERATE COMPREHENSIVE INGESTION REPORT
             stats = {
+                "source_type": source_type,
                 "total_flows": len(raw_df),
                 "valid_flows": len(feat_df),
                 "invalid_flows": cleaning_report.rows_removed,

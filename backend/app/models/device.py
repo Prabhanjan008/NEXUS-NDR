@@ -22,6 +22,7 @@ class Device(Base):
     packets_sent = Column(Integer, default=0, nullable=False)
     unique_destinations = Column(Integer, default=0, nullable=False)
     status = Column(String(32), default="ACTIVE", nullable=False)  # ACTIVE, ISOLATED, INVESTIGATING
+    source_type = Column(String(16), default="LIVE", nullable=False, index=True)  # LIVE, TEST
 
     # Relationships
     events = relationship("NetworkEvent", back_populates="device", cascade="all, delete-orphan")
