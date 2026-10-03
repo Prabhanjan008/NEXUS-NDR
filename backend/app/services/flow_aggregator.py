@@ -12,6 +12,7 @@ import time
 import uuid
 import logging
 import ipaddress
+import threading
 from datetime import datetime
 from dataclasses import dataclass
 from typing import Dict, List, Tuple, Optional, Any
@@ -123,6 +124,7 @@ class FlowAggregator:
     def __init__(self, inactivity_timeout: float = 5.0, db_session: Optional[Session] = None):
         self.inactivity_timeout = inactivity_timeout
         self._external_db = db_session
+        self._lock = threading.RLock()
 
         # Flow tracking structures
         self.active_flows: Dict[Tuple, FlowRecord] = {}
@@ -136,13 +138,14 @@ class FlowAggregator:
 
     def get_statistics(self) -> Dict[str, Any]:
         """Returns verified real-time flow engine statistics."""
-        return {
-            "packets_received": self.packets_received,
-            "active_flows": len(self.active_flows),
-            "completed_flows": len(self.completed_flows) + self.flows_written_to_db,
-            "flows_written_to_database": self.flows_written_to_db,
-            "inactivity_timeout_sec": self.inactivity_timeout,
-        }
+        with self._lock:
+            return {
+                "packets_received": self.packets_received,
+                "active_flows": len(self.active_flows),
+                "completed_flows": len(self.completed_flows) + self.flows_written_to_db,
+                "flows_written_to_database": self.flows_written_to_db,
+                "inactivity_timeout_sec": self.inactivity_timeout,
+            }
 
     def print_status(self):
         """Prints formatted real-time statistics according to specification."""
@@ -165,7 +168,6 @@ class FlowAggregator:
         if not SCAPY_AVAILABLE:
             return None
 
-        self.packets_received += 1
         now = time.time()
 
         src_ip = None
@@ -213,37 +215,40 @@ class FlowAggregator:
 
         flow_key = (src_ip, dst_ip, src_port, dst_port, proto)
 
-        # 3. Update or Instantiate Active Flow
-        if flow_key in self.active_flows:
-            flow = self.active_flows[flow_key]
-            flow.packet_count += 1
-            flow.byte_count += pkt_len
-            flow.last_seen = now
-        else:
-            flow = FlowRecord(
-                source_ip=src_ip,
-                destination_ip=dst_ip,
-                source_port=src_port,
-                destination_port=dst_port,
-                protocol=proto,
-                packet_count=1,
-                byte_count=pkt_len,
-                first_seen=now,
-                last_seen=now,
-            )
-            self.active_flows[flow_key] = flow
-            self.flows_created += 1
+        with self._lock:
+            self.packets_received += 1
 
-        # If TCP connection finished (FIN/RST), finalize immediately
-        if is_fin_rst:
-            self._finalize_flow(flow_key)
+            # 3. Update or Instantiate Active Flow
+            if flow_key in self.active_flows:
+                flow = self.active_flows[flow_key]
+                flow.packet_count += 1
+                flow.byte_count += pkt_len
+                flow.last_seen = now
+            else:
+                flow = FlowRecord(
+                    source_ip=src_ip,
+                    destination_ip=dst_ip,
+                    source_port=src_port,
+                    destination_port=dst_port,
+                    protocol=proto,
+                    packet_count=1,
+                    byte_count=pkt_len,
+                    first_seen=now,
+                    last_seen=now,
+                )
+                self.active_flows[flow_key] = flow
+                self.flows_created += 1
 
-        # 4. Periodically sweep expired flows (every 1 second or every 50 packets)
-        if (now - self.last_sweep_time >= 1.0) or (self.packets_received % 50 == 0):
-            self.sweep_timed_out_flows()
-            self.last_sweep_time = now
+            # If TCP connection finished (FIN/RST), finalize immediately
+            if is_fin_rst:
+                self._finalize_flow(flow_key)
 
-        return flow
+            # 4. Periodically sweep expired flows (every 1 second or every 50 packets)
+            if (now - self.last_sweep_time >= 1.0) or (self.packets_received % 50 == 0):
+                self.sweep_timed_out_flows()
+                self.last_sweep_time = now
+
+            return flow
 
     def _finalize_flow(self, key: Tuple):
         """Moves an active flow to the completed list."""
@@ -258,28 +263,32 @@ class FlowAggregator:
         If force_all is True, flushes all active flows regardless of timeout.
         """
         now = time.time()
-        expired_keys = []
+        with self._lock:
+            expired_keys = []
+            for key, flow in list(self.active_flows.items()):
+                if force_all or (now - flow.last_seen >= self.inactivity_timeout):
+                    expired_keys.append(key)
 
-        for key, flow in self.active_flows.items():
-            if force_all or (now - flow.last_seen >= self.inactivity_timeout):
-                expired_keys.append(key)
+            completed_batch = []
+            for key in expired_keys:
+                flow = self.active_flows.pop(key, None)
+                if flow:
+                    flow.is_finalized = True
+                    self.completed_flows.append(flow)
+                    completed_batch.append(flow)
 
-        completed_batch = []
-        for key in expired_keys:
-            flow = self.active_flows.pop(key)
-            flow.is_finalized = True
-            self.completed_flows.append(flow)
-            completed_batch.append(flow)
-
-        return completed_batch
+            return completed_batch
 
     def flush_completed_to_database(self, db: Optional[Session] = None) -> int:
         """
         Persists all completed flows into the database as NetworkEvent records
         with source_type = 'LIVE'.
         """
-        if not self.completed_flows:
-            return 0
+        with self._lock:
+            if not self.completed_flows:
+                return 0
+            flows_to_insert = list(self.completed_flows)
+            self.completed_flows.clear()
 
         owns_session = False
         if db is None:
@@ -295,7 +304,7 @@ class FlowAggregator:
             device_cache = {}
 
             events_to_insert = []
-            for flow in self.completed_flows:
+            for flow in flows_to_insert:
                 # 1. Resolve Device for source_ip
                 src_ip = flow.source_ip
                 if src_ip not in device_cache:
@@ -318,15 +327,15 @@ class FlowAggregator:
 
                 source_dev_id = device_cache[src_ip]
 
-                # 2. Build NetworkEvent record
+                # 2. Build NetworkEvent record (default ports to 0 for ICMP/other protocols without ports)
                 event = NetworkEvent(
                     id=str(uuid.uuid4()),
                     timestamp=datetime.utcfromtimestamp(flow.first_seen),
                     source_device_id=source_dev_id,
                     source_ip=flow.source_ip,
                     destination_ip=flow.destination_ip,
-                    source_port=flow.source_port,
-                    destination_port=flow.destination_port,
+                    source_port=flow.source_port if flow.source_port is not None else 0,
+                    destination_port=flow.destination_port if flow.destination_port is not None else 0,
                     protocol=flow.protocol,
                     packet_count=flow.packet_count,
                     byte_count=flow.byte_count,
@@ -344,14 +353,15 @@ class FlowAggregator:
                 db.bulk_save_objects(events_to_insert)
                 db.commit()
                 inserted_count = len(events_to_insert)
-                self.flows_written_to_db += inserted_count
+                with self._lock:
+                    self.flows_written_to_db += inserted_count
                 logger.info(f"Persisted {inserted_count} completed LIVE flows to database.")
-
-            # Clear processed list
-            self.completed_flows.clear()
 
         except Exception as e:
             db.rollback()
+            # Restore flows if insert failed
+            with self._lock:
+                self.completed_flows = flows_to_insert + self.completed_flows
             logger.error(f"Error persisting completed flows to database: {e}")
             raise
         finally:
@@ -441,22 +451,253 @@ def run_live_flow_engine(
     }
 
 
+# ============================================================================
+# PHASE 6: CONTINUOUS LIVE FLOW ENGINE
+# ============================================================================
+
+class ContinuousLiveMonitor:
+    """
+    Manages continuous live network flow monitoring and periodic database ingestion.
+    Runs until explicitly stopped via API, CLI, or Ctrl+C.
+    Ensures single active sniffer instance and graceful finalization of active flows.
+    """
+
+    def __init__(self):
+        self.status = "STOPPED"  # STOPPED, STARTING, RUNNING, STOPPING, ERROR
+        self.selected_interface: Optional[str] = None
+        self.started_at: Optional[datetime] = None
+        self.stopped_at: Optional[datetime] = None
+        self.last_error: Optional[str] = None
+
+        self._aggregator: Optional[FlowAggregator] = None
+        self._stop_event = threading.Event()
+        self._worker_thread: Optional[threading.Thread] = None
+        self._flusher_thread: Optional[threading.Thread] = None
+        self._lock = threading.Lock()
+
+    def get_status(self) -> Dict[str, Any]:
+        with self._lock:
+            now = datetime.utcnow()
+            duration_sec = 0.0
+            if self.started_at:
+                end_time = self.stopped_at or now
+                duration_sec = round((end_time - self.started_at).total_seconds(), 2)
+
+            pkts = self._aggregator.packets_received if self._aggregator else 0
+            active = len(self._aggregator.active_flows) if self._aggregator else 0
+            completed = (len(self._aggregator.completed_flows) + self._aggregator.flows_written_to_db) if self._aggregator else 0
+            written = self._aggregator.flows_written_to_db if self._aggregator else 0
+
+            return {
+                "status": self.status,
+                "selected_interface": self.selected_interface,
+                "packets_received": pkts,
+                "active_flows": active,
+                "completed_flows": completed,
+                "flows_written_to_database": written,
+                "capture_duration_sec": duration_sec,
+                "started_at": self.started_at.isoformat() if self.started_at else None,
+                "stopped_at": self.stopped_at.isoformat() if self.stopped_at else None,
+                "last_error": self.last_error,
+                "source_type": "LIVE",
+            }
+
+    def _sniff_worker(self, target_iface: str):
+        try:
+            def _pkt_callback(pkt):
+                if self._aggregator:
+                    self._aggregator.process_packet(pkt)
+                return None
+
+            while not self._stop_event.is_set():
+                scapy.sniff(
+                    iface=target_iface,
+                    prn=_pkt_callback,
+                    store=False,
+                    timeout=1.0,
+                    stop_filter=lambda p: self._stop_event.is_set(),
+                )
+        except Exception as e:
+            with self._lock:
+                self.status = "ERROR"
+                self.last_error = str(e)
+            logger.error(f"[LIVE MONITOR] Sniffer error: {e}")
+
+    def _periodic_flusher(self):
+        """Periodically sweeps expired flows, flushes them to DB, and logs runtime statistics."""
+        last_stat_report = time.time()
+        while not self._stop_event.is_set():
+            time.sleep(1.0)
+            if self._aggregator and self.status == "RUNNING":
+                try:
+                    self._aggregator.sweep_timed_out_flows()
+                    if self._aggregator.completed_flows:
+                        written = self._aggregator.flush_completed_to_database()
+                        if written > 0:
+                            logger.info(
+                                f"[LIVE MONITOR] Persisted {written} completed flows. "
+                                f"Total DB flows: {self._aggregator.flows_written_to_db} | "
+                                f"Packets: {self._aggregator.packets_received}"
+                            )
+
+                    now = time.time()
+                    if now - last_stat_report >= 3.0:
+                        last_stat_report = now
+                        duration = round((datetime.utcnow() - self.started_at).total_seconds(), 1) if self.started_at else 0.0
+                        st = self.get_status()
+                        stat_msg = (
+                            f"[LIVE MONITOR] Running | Interface: {st['selected_interface']} | "
+                            f"Packets: {st['packets_received']} | Active Flows: {st['active_flows']} | "
+                            f"Completed: {st['completed_flows']} | Written to DB: {st['flows_written_to_database']} | "
+                            f"Duration: {duration}s"
+                        )
+                        print(stat_msg)
+                        logger.info(stat_msg)
+                except Exception as e:
+                    logger.error(f"[LIVE MONITOR] Periodic flush error: {e}")
+
+    def start_monitoring(
+        self,
+        iface: Optional[str] = None,
+        inactivity_timeout: float = 2.0,
+    ) -> Dict[str, Any]:
+        with self._lock:
+            if self.status in ("RUNNING", "STARTING"):
+                return {
+                    "status": self.status,
+                    "message": "Live monitor is already active",
+                    "interface": self.selected_interface,
+                    "packets_received": self._aggregator.packets_received if self._aggregator else 0,
+                    "flows_written_to_database": self._aggregator.flows_written_to_db if self._aggregator else 0,
+                }
+            self.status = "STARTING"
+            self.last_error = None
+
+        from app.services.packet_capture import get_default_interface, check_pcap_environment
+
+        env = check_pcap_environment()
+        if not env["scapy_installed"] or not env["pcap_available"]:
+            with self._lock:
+                self.status = "ERROR"
+                self.last_error = f"Packet driver unavailable: {env['detail']}"
+            raise RuntimeError(self.last_error)
+
+        target_iface = iface or get_default_interface()
+        if not target_iface:
+            with self._lock:
+                self.status = "ERROR"
+                self.last_error = "No valid network interface detected"
+            raise ValueError(self.last_error)
+
+        with self._lock:
+            self.selected_interface = target_iface
+            self.started_at = datetime.utcnow()
+            self.stopped_at = None
+            self._aggregator = FlowAggregator(inactivity_timeout=inactivity_timeout)
+            self._stop_event.clear()
+            self.status = "RUNNING"
+
+        print("\n" + "=" * 55)
+        print("[LIVE MONITOR]")
+        print("Capture started")
+        print(f"Interface: {target_iface}")
+        print("=" * 55 + "\n")
+        logger.info(f"[LIVE MONITOR] Capture started on Interface: {target_iface}")
+
+        # Start sniffer in daemon thread
+        self._worker_thread = threading.Thread(
+            target=self._sniff_worker,
+            args=(target_iface,),
+            daemon=True,
+            name="nexus-continuous-sniffer",
+        )
+        self._worker_thread.start()
+
+        # Start periodic flusher thread
+        self._flusher_thread = threading.Thread(
+            target=self._periodic_flusher,
+            daemon=True,
+            name="nexus-periodic-flusher",
+        )
+        self._flusher_thread.start()
+
+        return self.get_status()
+
+    def stop_monitoring(self) -> Dict[str, Any]:
+        with self._lock:
+            if self.status == "STOPPED":
+                return self.get_status()
+            self.status = "STOPPING"
+
+        logger.info("[LIVE MONITOR] Stopping continuous capture and finalizing active flows...")
+        self._stop_event.set()
+
+        # Wait for sniffer worker
+        if self._worker_thread and self._worker_thread.is_alive():
+            self._worker_thread.join(timeout=2.0)
+
+        # Final sweep and flush of all remaining flows
+        if self._aggregator:
+            try:
+                self._aggregator.flush_all()
+            except Exception as e:
+                logger.error(f"[LIVE MONITOR] Error in final flush: {e}")
+
+        with self._lock:
+            self.stopped_at = datetime.utcnow()
+            self.status = "STOPPED"
+
+        duration = (self.stopped_at - self.started_at).total_seconds() if self.started_at else 0.0
+
+        # Print final required statistics
+        print("\n" + "=" * 55)
+        print("[LIVE MONITOR] CAPTURE STOPPED")
+        print("=" * 55)
+        print(f"PACKETS RECEIVED: {self._aggregator.packets_received if self._aggregator else 0}")
+        print(f"ACTIVE FLOWS: 0")
+        print(f"COMPLETED FLOWS: {self._aggregator.flows_created if self._aggregator else 0}")
+        print(f"FLOWS WRITTEN TO DATABASE: {self._aggregator.flows_written_to_db if self._aggregator else 0}")
+        print(f"CAPTURE DURATION: {duration:.2f}s")
+        print("=" * 55 + "\n")
+
+        return self.get_status()
+
+
+# Singleton continuous live monitor instance
+live_monitor = ContinuousLiveMonitor()
+
+
 if __name__ == "__main__":
     import argparse
 
-    parser = argparse.ArgumentParser(description="NEXUS-NDR Phase 5 Packet to Flow Engine")
+    parser = argparse.ArgumentParser(description="NEXUS-NDR Phase 6 Continuous Live Flow Engine")
+    parser.add_argument("-m", "--continuous", action="store_true", help="Run continuous live monitoring until Ctrl+C")
     parser.add_argument("-i", "--iface", type=str, default=None, help="Network interface name")
-    parser.add_argument("-c", "--count", type=int, default=25, help="Number of packets to capture")
+    parser.add_argument("-c", "--count", type=int, default=25, help="Number of packets to capture (finite mode)")
     parser.add_argument("-t", "--timeout", type=int, default=10, help="Capture timeout in seconds")
-    parser.add_argument("--inactivity", type=float, default=2.0, help="Flow inactivity timeout")
+    parser.add_argument("--inactivity", type=float, default=2.0, help="Flow inactivity timeout in seconds")
 
     args = parser.parse_args()
 
-    result = run_live_flow_engine(
-        iface=args.iface,
-        packet_count=args.count,
-        timeout_sec=args.timeout,
-        inactivity_timeout=args.inactivity,
-    )
+    if args.continuous:
+        print("\nStarting NEXUS-NDR Continuous Live Monitoring Mode...")
+        print("Press Ctrl+C to halt monitoring and finalize active flows.\n")
+        try:
+            live_monitor.start_monitoring(iface=args.iface, inactivity_timeout=args.inactivity)
+            while live_monitor.status in ("RUNNING", "STARTING"):
+                time.sleep(1)
+        except KeyboardInterrupt:
+            print("\n[!] Ctrl+C detected. Shutting down gracefully...")
+            live_monitor.stop_monitoring()
+        except Exception as e:
+            print(f"\n[ERROR] Monitor error: {e}")
+            live_monitor.stop_monitoring()
+    else:
+        result = run_live_flow_engine(
+            iface=args.iface,
+            packet_count=args.count,
+            timeout_sec=args.timeout,
+            inactivity_timeout=args.inactivity,
+        )
+        print(f"\nFinal Result: {result}")
 
-    print(f"\nFinal Result: {result}")

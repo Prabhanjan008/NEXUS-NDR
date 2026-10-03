@@ -96,6 +96,11 @@ export default function App() {
   const [scopeFilter, setScopeFilter] = useState<string>('ALL');
   const [protoFilter, setProtoFilter] = useState<string>('ALL');
 
+  // Phase 6 Continuous Live Monitor State
+  const [monitorStatus, setMonitorStatus] = useState<string>('STOPPED');
+  const [monitorStats, setMonitorStats] = useState<any>(null);
+  const [monitorActionLoading, setMonitorActionLoading] = useState<boolean>(false);
+
   // Terminal state
   const [commandInput, setCommandInput] = useState<string>('');
   const [commandHistory, setCommandHistory] = useState<Array<{ cmd: string; output: React.ReactNode }>>([
@@ -136,6 +141,18 @@ export default function App() {
         setEvents(eventsData.items || []);
       }
 
+      // Fetch live monitor status
+      try {
+        const monRes = await fetch('/api/traffic/live-monitor/status');
+        if (monRes.ok) {
+          const monData = await monRes.json();
+          setMonitorStatus(monData.status || 'STOPPED');
+          setMonitorStats(monData);
+        }
+      } catch {
+        // Live monitor polling fallback
+      }
+
       setLastCheck(new Date().toLocaleTimeString());
     } catch (err: any) {
       setError(err.message || 'Error fetching telemetry data');
@@ -146,9 +163,72 @@ export default function App() {
 
   useEffect(() => {
     fetchData();
-    const interval = setInterval(fetchData, 12000);
+    // Faster poll interval (3s) when monitoring is active, otherwise 8s
+    const pollInterval = monitorStatus === 'RUNNING' ? 3000 : 8000;
+    const interval = setInterval(fetchData, pollInterval);
     return () => clearInterval(interval);
-  }, []);
+  }, [monitorStatus]);
+
+  const toggleLiveMonitor = async () => {
+    try {
+      setMonitorActionLoading(true);
+      if (monitorStatus === 'RUNNING' || monitorStatus === 'STARTING') {
+        const res = await fetch('/api/traffic/live-monitor/stop', { method: 'POST' });
+        const data = await res.json();
+        setMonitorStatus(data.status || 'STOPPED');
+        setMonitorStats(data);
+        setCommandHistory((prev) => [
+          ...prev,
+          {
+            cmd: 'nexus live-monitor stop',
+            output: (
+              <div className="text-xs font-mono text-zinc-300 space-y-1 border-l-2 border-terminal-warn pl-2 my-1">
+                <div className="text-terminal-warn font-semibold">[LIVE MONITOR] CAPTURE STOPPED</div>
+                <div>Packets Received: {data.packets_received || 0} | Flows Written to DB: {data.flows_written_to_database || 0}</div>
+                <div>Capture Duration: {data.capture_duration_sec || 0}s | Source Type: LIVE</div>
+              </div>
+            ),
+          },
+        ]);
+      } else {
+        const res = await fetch('/api/traffic/live-monitor/start', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ inactivity_timeout: 2.0 }),
+        });
+        const data = await res.json();
+        if (!res.ok) {
+          throw new Error(data.detail || 'Failed to start live monitor');
+        }
+        setMonitorStatus(data.status || 'RUNNING');
+        setMonitorStats(data);
+        setCommandHistory((prev) => [
+          ...prev,
+          {
+            cmd: 'nexus live-monitor start',
+            output: (
+              <div className="text-xs font-mono text-zinc-300 space-y-1 border-l-2 border-terminal-ok pl-2 my-1">
+                <div className="text-terminal-ok font-semibold">[LIVE MONITOR] CAPTURE STARTED</div>
+                <div>Interface: {data.selected_interface || 'AUTO'} | Status: {data.status}</div>
+                <div>Continuous flow aggregation active. Inactivity window: 2.0s.</div>
+              </div>
+            ),
+          },
+        ]);
+      }
+      await fetchData();
+    } catch (err: any) {
+      setCommandHistory((prev) => [
+        ...prev,
+        {
+          cmd: 'nexus live-monitor',
+          output: <div className="text-xs font-mono text-terminal-high">ERROR: {err.message}</div>,
+        },
+      ]);
+    } finally {
+      setMonitorActionLoading(false);
+    }
+  };
 
   const triggerIngestSample = async () => {
     try {
@@ -387,6 +467,76 @@ export default function App() {
       } catch (e: any) {
         output = <div className="text-xs font-mono text-terminal-high">Failed to query interfaces: {e.message}</div>;
       }
+    } else if (cleanCmd.startsWith('nexus live-monitor') || cleanCmd === 'live-monitor') {
+      const parts = cleanCmd.split(' ');
+      const sub = parts[2] || parts[1];
+      if (sub === 'stop') {
+        try {
+          const res = await fetch('/api/traffic/live-monitor/stop', { method: 'POST' });
+          const d = await res.json();
+          setMonitorStatus(d.status || 'STOPPED');
+          setMonitorStats(d);
+          output = (
+            <div className="text-xs font-mono space-y-1 text-zinc-300 border-l-2 border-terminal-warn pl-2 my-1">
+              <div className="text-terminal-warn font-semibold">[LIVE MONITOR] CAPTURE STOPPED</div>
+              <div>PACKETS RECEIVED: {d.packets_received || 0}</div>
+              <div>ACTIVE FLOWS: 0</div>
+              <div>COMPLETED FLOWS: {d.completed_flows || 0}</div>
+              <div>FLOWS WRITTEN TO DATABASE: {d.flows_written_to_database || 0}</div>
+              <div>CAPTURE DURATION: {d.capture_duration_sec || 0}s</div>
+              <div>SOURCE TYPE: LIVE</div>
+            </div>
+          );
+          await fetchData();
+        } catch (e: any) {
+          output = <div className="text-xs font-mono text-terminal-high">Error stopping live monitor: {e.message}</div>;
+        }
+      } else if (sub === 'status') {
+        try {
+          const res = await fetch('/api/traffic/live-monitor/status');
+          const d = await res.json();
+          setMonitorStatus(d.status || 'STOPPED');
+          setMonitorStats(d);
+          output = (
+            <div className="text-xs font-mono space-y-1 text-zinc-300 border-l-2 border-terminal-ok pl-2 my-1">
+              <div className="text-terminal-ok font-semibold">[LIVE MONITOR] OPERATIONAL STATUS: {d.status}</div>
+              <div>INTERFACE: {d.selected_interface || 'AUTO'}</div>
+              <div>PACKETS RECEIVED: {d.packets_received || 0}</div>
+              <div>ACTIVE FLOWS: {d.active_flows || 0}</div>
+              <div>COMPLETED FLOWS: {d.completed_flows || 0}</div>
+              <div>FLOWS WRITTEN TO DATABASE: {d.flows_written_to_database || 0}</div>
+              <div>CAPTURE DURATION: {d.capture_duration_sec || 0}s</div>
+              <div>SOURCE TYPE: {d.source_type || 'LIVE'}</div>
+            </div>
+          );
+        } catch (e: any) {
+          output = <div className="text-xs font-mono text-terminal-high">Error checking live monitor: {e.message}</div>;
+        }
+      } else {
+        try {
+          const res = await fetch('/api/traffic/live-monitor/start', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ inactivity_timeout: 2.0 }),
+          });
+          const d = await res.json();
+          if (!res.ok) throw new Error(d.detail || 'Failed to start live monitor');
+          setMonitorStatus(d.status || 'RUNNING');
+          setMonitorStats(d);
+          output = (
+            <div className="text-xs font-mono space-y-1 text-zinc-300 border-l-2 border-terminal-ok pl-2 my-1">
+              <div className="text-terminal-ok font-semibold">[LIVE MONITOR] CONTINUOUS CAPTURE STARTED</div>
+              <div>INTERFACE: {d.selected_interface || 'AUTO'}</div>
+              <div>STATUS: {d.status} (Continuous Scapy sniffing & 5-tuple aggregation)</div>
+              <div>Periodic database flush active (timeout: 2.0s). All flows tagged source_type='LIVE'.</div>
+              <div className="text-zinc-500">Run "nexus live-monitor stop" or click the banner button to stop.</div>
+            </div>
+          );
+          await fetchData();
+        } catch (e: any) {
+          output = <div className="text-xs font-mono text-terminal-high">Error starting live monitor: {e.message}</div>;
+        }
+      }
     } else if (cleanCmd === 'nexus ingest' || cleanCmd === 'ingest' || cleanCmd === 'nexus capture' || cleanCmd === 'capture') {
       await triggerCaptureLive();
       setCommandInput('');
@@ -399,7 +549,8 @@ export default function App() {
       output = (
         <div className="text-xs font-mono text-zinc-400 space-y-1">
           <div>AVAILABLE COMMANDS:</div>
-          <div>  <span className="text-white font-semibold">nexus live-flow</span>      - Real Scapy packet-to-flow aggregation & DB persistence</div>
+          <div>  <span className="text-white font-semibold">nexus live-monitor</span>   - Continuous real live flow engine (start/stop/status)</div>
+          <div>  <span className="text-white font-semibold">nexus live-flow</span>      - Finite Scapy packet-to-flow aggregation test</div>
           <div>  <span className="text-white font-semibold">nexus packet-capture</span> - Capture real Python packets via Scapy</div>
           <div>  <span className="text-white font-semibold">nexus interfaces</span>     - List detected host network interfaces</div>
           <div>  <span className="text-white font-semibold">nexus capture</span>        - Sniff and ingest LIVE host network traffic</div>
@@ -464,9 +615,15 @@ export default function App() {
             <span className="text-terminal-ok">CONNECTED</span>
           </div>
           <div className="flex items-center space-x-2">
-            <span className="text-zinc-500">INGESTION:</span>
-            <span className={stats?.traffic_pipeline_status === 'ACTIVE' ? 'text-terminal-ok' : 'text-zinc-400'}>
-              {stats?.traffic_pipeline_status || 'READY'}
+            <span className="text-zinc-500">LIVE MONITOR:</span>
+            <span className={
+              monitorStatus === 'RUNNING'
+                ? 'text-terminal-ok font-semibold animate-pulse'
+                : monitorStatus === 'STOPPED'
+                ? 'text-zinc-400'
+                : 'text-amber-400'
+            }>
+              {monitorStatus}
             </span>
           </div>
           <div className="text-zinc-500">
@@ -489,9 +646,9 @@ export default function App() {
         <div className="terminal-card p-5 rounded-sm flex items-center justify-between">
           <div>
             <div className="flex items-center space-x-2 mb-1">
-              <span className="font-mono text-xs text-zinc-500 uppercase">Phase 2 Operational</span>
+              <span className="font-mono text-xs text-zinc-500 uppercase">Phase 6 Operational</span>
               <span className="text-xs text-zinc-600">::</span>
-              <span className="font-mono text-xs text-zinc-400">Network Data Ingestion & Feature Engineering</span>
+              <span className="font-mono text-xs text-zinc-400">Continuous Real Live Flow Pipeline</span>
             </div>
             <h1 className="text-2xl font-mono font-bold tracking-tight text-white">
               NETWORK DETECTION & RESPONSE
@@ -499,12 +656,26 @@ export default function App() {
           </div>
           <div className="flex items-center space-x-3">
             <button
-              onClick={triggerCaptureLive}
-              disabled={ingesting}
-              className="flex items-center space-x-2 px-3.5 py-1.5 bg-emerald-950/40 hover:bg-emerald-900/40 border border-terminal-ok/40 rounded font-mono text-xs text-terminal-ok transition-colors disabled:opacity-50"
+              onClick={toggleLiveMonitor}
+              disabled={monitorActionLoading}
+              className={`flex items-center space-x-2 px-3.5 py-1.5 rounded font-mono text-xs transition-colors border ${
+                monitorStatus === 'RUNNING'
+                  ? 'bg-red-950/60 hover:bg-red-900/60 border-red-500/60 text-red-300'
+                  : monitorStatus === 'STARTING' || monitorStatus === 'STOPPING'
+                  ? 'bg-amber-950/40 border-amber-500/50 text-amber-300'
+                  : 'bg-emerald-950/40 hover:bg-emerald-900/40 border-terminal-ok/40 text-terminal-ok'
+              } disabled:opacity-50`}
             >
-              <Activity className={`w-3.5 h-3.5 ${ingesting ? 'animate-spin' : ''}`} />
-              <span>{ingesting ? 'SNIFFING REAL TRAFFIC...' : 'CAPTURE LIVE TRAFFIC'}</span>
+              <Activity className={`w-3.5 h-3.5 ${monitorStatus === 'RUNNING' || monitorActionLoading ? 'animate-spin' : ''}`} />
+              <span>
+                {monitorStatus === 'RUNNING'
+                  ? `STOP LIVE MONITOR (${monitorStats?.packets_received || 0} PKTS)`
+                  : monitorStatus === 'STARTING'
+                  ? 'STARTING MONITOR...'
+                  : monitorStatus === 'STOPPING'
+                  ? 'STOPPING MONITOR...'
+                  : 'START LIVE MONITOR'}
+              </span>
             </button>
             <button
               onClick={fetchData}

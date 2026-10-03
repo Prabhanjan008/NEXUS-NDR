@@ -273,11 +273,147 @@ AI-Based Network Anomaly Detection/
 
 ---
 
-## What Is Next? (Phase 3 & Phase 4)
+---
 
-In **Phase 3**, the system will introduce the **Machine Learning Anomaly Detection Engine**:
+## Phase 4, Phase 5 & Phase 6: Real Live Flow Pipeline
+
+NEXUS-NDR features an end-to-end, production-grade real live flow pipeline capturing raw packets directly from host physical network adapters and converting them into 5-tuple flow records persisted into PostgreSQL/SQLite:
+
+```text
+Host Network Interface (e.g. Wi-Fi / Ethernet)
+            ↓
+Scapy Packet Capture Engine (WinPcap / Npcap NDIS 6)
+            ↓
+5-Tuple Flow Aggregator (src_ip, dst_ip, sport, dport, proto)
+            ↓
+Inactivity Timeout Window (2.0s) & TCP FIN/RST Teardown
+            ↓
+Completed Network Flows (duration, rates, byte & packet counts)
+            ↓
+Database Persistence (source_type = 'LIVE')
+            ↓
+FastAPI Telemetry Endpoints & Real-Time SOC Dashboard
+```
+
+### Operational Modes
+
+1. **Continuous Live Monitoring (Phase 6)**:
+   - Sniffs raw packets continuously on the active network interface.
+   - Converts packets into 5-tuple active flows in memory with thread-safe synchronization.
+   - Periodic flusher thread automatically commits completed flows to the database every 1.5s upon inactivity timeout (default 2.0s).
+   - Graceful shutdown sweeps all remaining active flows, flushes them to the database, and reports runtime statistics:
+     - `PACKETS RECEIVED`
+     - `ACTIVE FLOWS`
+     - `COMPLETED FLOWS`
+     - `FLOWS WRITTEN TO DATABASE`
+     - `CAPTURE DURATION`
+   - Single-instance protection prevents duplicate sniffer sessions.
+
+2. **Finite Live Flow Test Mode (Phase 5)**:
+   - Captures a fixed batch of real packets (e.g., 20 packets) and flushes completed flows to the database.
+
+### How to Run Live Ingestion
+
+**Via Unified CLI**:
+```powershell
+# Continuous live monitoring (runs until Ctrl+C)
+.\nexus.bat live-monitor
+
+# Finite test mode (capture 20 packets and persist flows)
+.\nexus.bat live-flow --count 20
+
+# Raw Scapy packet capture test
+.\nexus.bat packet-capture --count 10
+
+# List detected network interfaces
+.\nexus.bat interfaces
+
+# System health and live database record status
+.\nexus.bat status
+```
+
+**Via SOC Web Dashboard**:
+- Click the **`[START LIVE MONITOR]`** button on the top banner. The button transitions to active monitoring mode displaying real-time packet counts.
+- Click **`[STOP LIVE MONITOR]`** to halt capture; active flows are gracefully finalized and persisted to the database.
+- Alternatively, type `nexus live-monitor start`, `nexus live-monitor stop`, or `nexus live-monitor status` into the interactive SOC terminal.
+
+### Verification SQL Query
+
+```sql
+SELECT
+    id,
+    timestamp,
+    source_ip,
+    destination_ip,
+    source_port,
+    destination_port,
+    protocol,
+    packet_count,
+    byte_count,
+    duration,
+    source_type
+FROM network_events
+WHERE source_type = 'LIVE'
+ORDER BY timestamp DESC
+LIMIT 10;
+```
+
+---
+
+## Directory Organization
+
+```text
+AI-Based Network Anomaly Detection/
+├── nexus.bat                        # Windows unified CLI wrapper
+├── nexus.py                         # Unified NEXUS CLI implementation
+├── verify_live_flows.py             # Database flow verification script
+├── backend/
+│   ├── app/
+│   │   ├── api/
+│   │   │   ├── endpoints/
+│   │   │   │   ├── dashboard.py     # Live SOC telemetry endpoint
+│   │   │   │   ├── devices.py       # Device inventory & profiles
+│   │   │   │   └── traffic.py       # Flow queries, live-monitor & packet-capture APIs
+│   │   │   └── router.py            # API routing v1
+│   │   ├── core/
+│   │   │   ├── config.py            # App settings & CORS
+│   │   │   └── database.py          # SQLAlchemy engine & session maker
+│   │   ├── models/                  # Device, NetworkEvent, Alert, AnomalyScore
+│   │   ├── schemas/                 # Pydantic v2 validation models
+│   │   ├── services/
+│   │   │   ├── packet_capture.py    # Scapy raw packet sniffer & interface detection
+│   │   │   ├── flow_aggregator.py   # ContinuousLiveMonitor & FlowAggregator
+│   │   │   ├── ingestion_service.py # Phase 2 dataset pipeline runner
+│   │   │   └── live_collector.py    # Host socket sniffer
+│   │   └── utils/
+│   │       ├── dataset_loader.py    # Safe loader & chunk streamer
+│   │       ├── data_validator.py    # Column mapping & type validation
+│   │       ├── data_normalizer.py   # Deduplication & cleaning
+│   │       └── feature_extractor.py # Rate features & RFC 1918 classifier
+│   └── tests/                       # 39 automated unit & integration tests (100% passing)
+├── data/
+│   ├── raw/                         # Raw datasets & live_capture.csv
+│   ├── processed/                   # Cleaned and normalized datasets
+│   └── samples/
+│       └── sample_flows.csv         # Isolated test dataset (separated from live production)
+├── docs/
+│   └── data-pipeline.md             # Technical data pipeline documentation
+└── frontend/
+    ├── src/
+    │   ├── App.tsx                  # SOC Dashboard, Traffic Analytics, Terminal, Live Monitor
+    │   ├── main.tsx                 # React entry point
+    │   └── styles/index.css         # Minimal monochrome design system
+    ├── package.json
+    └── vite.config.ts
+```
+
+---
+
+## What Is Next? (Phase 7: Machine Learning Anomaly Detection)
+
+In **Phase 7**, the system will introduce the **Machine Learning Anomaly Detection Engine**:
 1. **Normal Baseline Modeler**: Trains on clean historical network flow distributions to establish expected rates, volumes, and connection patterns for each device.
 2. **Unsupervised Isolation Forest**: Trains strictly on normal traffic to detect multi-dimensional behavioral deviations without relying on attack signatures.
 3. **Calibrated Anomaly Scoring**: Maps decision function distances to normalized probabilities $S \in [0.0, 1.0]$.
 4. **Feature Attribution (Explainability)**: Identifies exactly which features contributed to the anomaly (e.g., unexpected port, unusual external egress, abnormal packet-per-second spike).
-5. **Phase 4 Risk Engine**: Translates raw anomaly scores into SOC alerts with actionable severity classifications (`LOW`, `MEDIUM`, `HIGH`, `CRITICAL`).
+5. **Risk Engine**: Translates raw anomaly scores into SOC alerts with actionable severity classifications (`LOW`, `MEDIUM`, `HIGH`, `CRITICAL`).

@@ -273,3 +273,53 @@ def execute_live_flow_engine(req: LiveFlowRequest = LiveFlowRequest(), db: Sessi
         )
 
 
+# ============================================================================
+# PHASE 6: CONTINUOUS LIVE MONITORING PIPELINE
+# ============================================================================
+
+class LiveMonitorStartRequest(BaseModel):
+    iface: Optional[str] = Field(default=None, description="Target network interface name")
+    inactivity_timeout: Optional[float] = Field(default=2.0, description="Flow inactivity timeout in seconds")
+
+
+@router.get("/live-monitor/status", tags=["Continuous Live Monitor"])
+def get_live_monitor_status():
+    """
+    Returns real-time operational status and metrics of continuous live monitor.
+    States: STOPPED, STARTING, RUNNING, STOPPING, ERROR.
+    """
+    from app.services.flow_aggregator import live_monitor
+    return live_monitor.get_status()
+
+
+@router.post("/live-monitor/start", tags=["Continuous Live Monitor"])
+def start_live_monitor(req: LiveMonitorStartRequest = LiveMonitorStartRequest()):
+    """
+    Starts continuous live network flow monitoring on the selected interface.
+    Prevents duplicate capture sessions if already running.
+    """
+    from app.services.flow_aggregator import live_monitor
+    try:
+        res = live_monitor.start_monitoring(
+            iface=req.iface,
+            inactivity_timeout=req.inactivity_timeout or 2.0,
+        )
+        return res
+    except Exception as e:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Failed to start continuous live monitor: {str(e)}"
+        )
+
+
+@router.post("/live-monitor/stop", tags=["Continuous Live Monitor"])
+def stop_live_monitor():
+    """
+    Gracefully stops continuous live monitor, sweeps all active flows,
+    flushes completed flows into the database, and closes resources.
+    """
+    from app.services.flow_aggregator import live_monitor
+    return live_monitor.stop_monitoring()
+
+
+
