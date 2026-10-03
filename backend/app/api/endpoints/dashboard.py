@@ -6,6 +6,8 @@ from sqlalchemy import func, desc
 from app.core.database import get_db
 from app.models.device import Device
 from app.models.network_event import NetworkEvent
+from app.models.anomaly import Anomaly
+from app.models.model_config import ModelConfig
 from app.services.ingestion_service import tracker
 
 router = APIRouter(prefix="/dashboard", tags=["SOC Dashboard Telemetry"])
@@ -55,6 +57,21 @@ def get_dashboard_stats(
         for d in top_devices_query
     ]
 
+    # Active ML model query
+    active_model = (
+        db.query(ModelConfig)
+        .filter(ModelConfig.is_active == True)
+        .order_by(ModelConfig.trained_at.desc())
+        .first()
+    )
+    if active_model:
+        anomaly_count = db.query(Anomaly).filter(Anomaly.model_version == active_model.model_version).count()
+        ml_status = "ACTIVE"
+        ml_note = f"{active_model.algorithm} ({active_model.model_version}) Active — {anomaly_count} Statistical Outliers"
+    else:
+        ml_status = "STANDBY"
+        ml_note = "Awaiting Phase 8: Isolation Forest Training"
+
     return {
         "status": "online",
         "source_type": source_type.upper() if source_type else "LIVE",
@@ -66,7 +83,8 @@ def get_dashboard_stats(
         "external_flows": external_flows,
         "last_ingestion": last_ingestion_ts or tracker.completed_at,
         "traffic_pipeline_status": "ACTIVE" if events_count > 0 else "READY",
-        "ml_engine_status": "STANDBY",
-        "ml_engine_note": "Awaiting Phase 4: AI Anomaly Detection",
+        "ml_engine_status": ml_status,
+        "ml_engine_note": ml_note,
         "top_devices": top_devices,
     }
+

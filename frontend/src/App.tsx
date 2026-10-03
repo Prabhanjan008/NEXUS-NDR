@@ -579,6 +579,51 @@ export default function App() {
       } catch (e: any) {
         output = <div className="text-xs font-mono text-terminal-high">ML Feature error: {e.message}</div>;
       }
+    } else if (cleanCmd === 'nexus ml-train' || cleanCmd === 'ml-train') {
+      try {
+        output = <div className="text-xs font-mono text-zinc-400">Initiating Phase 8 Isolation Forest training on verified LIVE records...</div>;
+        setCommandHistory((prev) => [...prev, { cmd: commandInput, output }]);
+
+        const res = await fetch('/api/ml/isolation/train', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            contamination: 0.03,
+            n_estimators: 100,
+            random_state: 42,
+            model_version: 'iso_forest_v1',
+          }),
+        });
+        const d = await res.json();
+        if (!res.ok) throw new Error(d.detail || 'Model training failed');
+
+        output = (
+          <div className="text-xs font-mono space-y-1 text-zinc-300 border-l-2 border-terminal-ok pl-2 my-1">
+            <div className="text-terminal-ok font-semibold">================================================</div>
+            <div className="text-white font-bold">NEXUS-NDR — ISOLATION FOREST</div>
+            <div className="text-terminal-ok font-semibold">================================================</div>
+            <div>Training source: <span className="text-emerald-400 font-semibold">{d.training_source}</span></div>
+            <div>Training records: <span className="text-white font-semibold">{d.events_used_for_training}</span></div>
+            <div>Features: <span className="text-white font-semibold">{d.feature_count}</span></div>
+            <div>Model: <span className="text-white font-semibold">{d.model_name}</span></div>
+            <div>Estimators: <span className="text-white font-semibold">{d.n_estimators}</span></div>
+            <div>Contamination: <span className="text-white font-semibold">{d.contamination}</span></div>
+            <div>Random state: <span className="text-white font-semibold">{d.random_state}</span></div>
+            <div className="pt-1 text-zinc-400">Training...</div>
+            <div className="text-emerald-400 font-semibold">Training complete.</div>
+            <div className="pt-1">Normal flows: <span className="text-white font-semibold">{d.normal_count}</span></div>
+            <div>Anomalous flows: <span className="text-amber-400 font-semibold">{d.anomaly_count}</span> (OUTLIERS)</div>
+            <div className="pt-1">Score minimum: <span className="text-zinc-200">{d.score_minimum}</span></div>
+            <div>Score maximum: <span className="text-zinc-200">{d.score_maximum}</span></div>
+            <div>Score mean: <span className="text-zinc-200">{d.score_mean}</span></div>
+            <div className="pt-1 text-zinc-400">Model version: <span className="text-white font-semibold">{d.model_version}</span></div>
+            <div className="text-terminal-ok font-semibold">================================================</div>
+          </div>
+        );
+        await fetchData();
+      } catch (e: any) {
+        output = <div className="text-xs font-mono text-terminal-high">ML Train error: {e.message}</div>;
+      }
     } else if (cleanCmd === 'nexus ingest' || cleanCmd === 'ingest' || cleanCmd === 'nexus capture' || cleanCmd === 'capture') {
       await triggerCaptureLive();
       setCommandInput('');
@@ -591,6 +636,7 @@ export default function App() {
       output = (
         <div className="text-xs font-mono text-zinc-400 space-y-1">
           <div>AVAILABLE COMMANDS:</div>
+          <div>  <span className="text-white font-semibold">nexus ml-train</span>       - Train Isolation Forest model on real LIVE flow records</div>
           <div>  <span className="text-white font-semibold">nexus features</span>       - Phase 7 Real Live ML feature pipeline & statistics</div>
           <div>  <span className="text-white font-semibold">nexus live-monitor</span>   - Continuous real live flow engine (start/stop/status)</div>
           <div>  <span className="text-white font-semibold">nexus live-flow</span>      - Finite Scapy packet-to-flow aggregation test</div>

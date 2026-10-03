@@ -85,4 +85,4 @@ def test_api_dashboard_stats():
     data = res.json()
     assert data["devices_count"] > 0
     assert data["events_count"] > 0
-    assert data["ml_engine_status"] == "STANDBY"
+    assert data["ml_engine_status"] in ("STANDBY", "ACTIVE")

@@ -16,6 +16,9 @@ import argparse
 # Ensure backend is on PYTHONPATH
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "backend"))
 
+if hasattr(sys.stdout, "reconfigure"):
+    sys.stdout.reconfigure(encoding="utf-8")
+
 def cmd_live_monitor(args):
     from app.services.flow_aggregator import live_monitor
     import time
@@ -116,6 +119,52 @@ def cmd_features(args):
         print(fmt.format(col, st["minimum"], st["maximum"], st["mean"], st["median"], st["std"]))
     print("=" * 65 + "\n")
 
+def cmd_ml_train(args):
+    from app.core.database import SessionLocal
+    from app.services.ml_feature_service import ml_feature_service
+    from app.services.anomaly_service import anomaly_service, IsolationForestConfig
+
+    cfg = IsolationForestConfig(
+        contamination=args.contamination,
+        n_estimators=args.estimators,
+        random_state=args.random_state,
+        model_version=args.version,
+    )
+
+    db = SessionLocal()
+    try:
+        # Pre-extract live features to obtain actual training record & feature counts
+        feat_res = ml_feature_service.extract_live_features(db=db)
+        training_records = len(feat_res.event_ids)
+        feature_count = len(feat_res.feature_columns)
+
+        print("\n" + "=" * 48)
+        print("NEXUS-NDR — ISOLATION FOREST")
+        print("=" * 48)
+        print("Training source: LIVE")
+        print(f"Training records: {training_records}")
+        print(f"Features: {feature_count}")
+        print("Model: IsolationForest")
+        print(f"Estimators: {cfg.n_estimators}")
+        print(f"Contamination: {cfg.contamination}")
+        print(f"Random state: {cfg.random_state}")
+        print("\nTraining...")
+
+        result = anomaly_service.train_isolation_forest(config=cfg, db=db)
+        print("Training complete.\n")
+
+        print(f"Normal flows: {result['normal_count']}")
+        print(f"Anomalous flows: {result['anomaly_count']}")
+        print(f"\nScore minimum: {result['score_minimum']:.4f}")
+        print(f"Score maximum: {result['score_maximum']:.4f}")
+        print(f"Score mean: {result['score_mean']:.4f}")
+        print(f"\nModel version: {result['model_version']}")
+        print("=" * 48 + "\n")
+    except Exception as e:
+        print(f"\n[ERROR] Isolation Forest training failed: {e}\n")
+    finally:
+        db.close()
+
 def main():
     parser = argparse.ArgumentParser(prog="nexus", description="NEXUS-NDR Command Line Interface")
     subparsers = parser.add_subparsers(dest="command", help="Available commands")
@@ -150,6 +199,14 @@ def main():
     p_feat.add_argument("-s", "--scaler", type=str, default="robust", choices=["robust", "standard"], help="Scaler type")
     p_feat.set_defaults(func=cmd_features)
 
+    # ml-train (Phase 8)
+    p_train = subparsers.add_parser("ml-train", help="Train Isolation Forest model on real LIVE flow features")
+    p_train.add_argument("-c", "--contamination", type=float, default=0.03, help="Contamination rate (default: 0.03)")
+    p_train.add_argument("-e", "--estimators", type=int, default=100, help="Number of trees (default: 100)")
+    p_train.add_argument("-r", "--random-state", type=int, default=42, help="Random state seed (default: 42)")
+    p_train.add_argument("-v", "--version", type=str, default="iso_forest_v1", help="Model artifact version (default: iso_forest_v1)")
+    p_train.set_defaults(func=cmd_ml_train)
+
     # status
     p_st = subparsers.add_parser("status", help="System health status")
     p_st.set_defaults(func=cmd_status)
@@ -162,3 +219,4 @@ def main():
 
 if __name__ == "__main__":
     main()
+
