@@ -183,3 +183,57 @@ def get_traffic_analytics(
         "top_source_devices": top_sources,
         "top_destinations": top_destinations,
     }
+
+
+# ============================================================================
+# PHASE 4: REAL PYTHON PACKET CAPTURE (SCAPY)
+# ============================================================================
+
+class PacketCaptureStartRequest(BaseModel):
+    iface: Optional[str] = Field(default=None, description="Network interface name (e.g. 'Wi-Fi')")
+    count: Optional[int] = Field(default=20, description="Packet count limit (0 for continuous)")
+    timeout: Optional[int] = Field(default=15, description="Timeout in seconds")
+
+
+@router.get("/packet-capture/status", tags=["Packet Capture"])
+def get_packet_capture_status():
+    """Returns real-time status and telemetry of Scapy packet capture engine."""
+    from app.services.packet_capture import capture_service
+    return capture_service.get_status()
+
+
+@router.get("/packet-capture/interfaces", tags=["Packet Capture"])
+def get_packet_capture_interfaces():
+    """Lists all detected host network interfaces with their addresses and active status."""
+    from app.services.packet_capture import list_network_interfaces, get_default_interface
+    return {
+        "interfaces": list_network_interfaces(),
+        "default_interface": get_default_interface(),
+    }
+
+
+@router.post("/packet-capture/start", tags=["Packet Capture"])
+def start_packet_capture(req: PacketCaptureStartRequest = PacketCaptureStartRequest()):
+    """Starts asynchronous real packet capture using Scapy and sniff(..., store=False)."""
+    from app.services.packet_capture import capture_service
+    try:
+        res = capture_service.start_capture(
+            iface=req.iface,
+            count=req.count or 0,
+            timeout=req.timeout,
+            blocking=False,
+        )
+        return res
+    except Exception as e:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Failed to start packet capture: {str(e)}"
+        )
+
+
+@router.post("/packet-capture/stop", tags=["Packet Capture"])
+def stop_packet_capture():
+    """Stops the active Scapy packet capture engine."""
+    from app.services.packet_capture import capture_service
+    return capture_service.stop_capture()
+

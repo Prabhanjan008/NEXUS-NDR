@@ -285,6 +285,70 @@ export default function App() {
       } catch (e: any) {
         output = <div className="text-xs font-mono text-terminal-high">Failed to query devices: {e.message}</div>;
       }
+    } else if (cleanCmd.startsWith('nexus packet-capture') || cleanCmd === 'packet-capture') {
+      try {
+        output = <div className="text-xs font-mono text-zinc-400">Initiating Scapy packet capture on active network interface...</div>;
+        setCommandHistory((prev) => [...prev, { cmd: commandInput, output }]);
+        
+        // Start capture of 10 real packets
+        const startRes = await fetch('/api/traffic/packet-capture/start', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ count: 10, timeout: 6 }),
+        });
+        const startData = await startRes.json();
+        
+        // Poll status after brief delay to gather captured packets
+        await new Promise((r) => setTimeout(r, 2500));
+        const statusRes = await fetch('/api/traffic/packet-capture/status');
+        const st = await statusRes.json();
+        
+        const packetsList = st.recent_packets && st.recent_packets.length > 0 
+          ? st.recent_packets 
+          : ['No packets intercepted during sample window. Check interface activity.'];
+
+        output = (
+          <div className="text-xs font-mono space-y-1 text-zinc-300 border-l-2 border-terminal-ok pl-2 my-1">
+            <div className="text-terminal-ok font-semibold">
+              [NEXUS CAPTURE] SCAPY PACKET STREAM ({st.selected_interface || 'AUTO'})
+            </div>
+            <div className="text-zinc-500 text-[11px]">
+              Driver: {st.environment?.provider || 'PCAP'} | Captured: {st.packets_captured || 0} packets | Duration: {st.duration_sec}s
+            </div>
+            <div className="space-y-0.5 mt-1 font-mono text-[11px] text-zinc-200">
+              {packetsList.slice(-10).map((p: string, idx: number) => (
+                <div key={idx} className="text-zinc-300">
+                  <span className="text-emerald-400 font-semibold">[PKT]</span> {p}
+                </div>
+              ))}
+            </div>
+          </div>
+        );
+      } catch (e: any) {
+        output = <div className="text-xs font-mono text-terminal-high">Packet capture error: {e.message}</div>;
+      }
+    } else if (cleanCmd === 'nexus interfaces' || cleanCmd === 'interfaces') {
+      try {
+        const ifRes = await fetch('/api/traffic/packet-capture/interfaces');
+        const ifData = await ifRes.json();
+        output = (
+          <div className="text-xs font-mono space-y-1 text-zinc-300">
+            <div className="text-white font-semibold">DETECTED NETWORK INTERFACES ({ifData.interfaces?.length || 0} total):</div>
+            <div className="text-terminal-ok text-[11px]">Default: {ifData.default_interface}</div>
+            <div className="max-h-48 overflow-y-auto space-y-1 mt-1">
+              {ifData.interfaces?.slice(0, 10).map((i: any, idx: number) => (
+                <div key={idx} className="border-b border-zinc-900 pb-1">
+                  <span className="text-white font-medium">{i.name}</span>
+                  <span className="text-zinc-500 ml-2">({i.description})</span>
+                  <div className="text-zinc-400 text-[11px]">IPs: {i.ips?.join(', ') || 'None'}</div>
+                </div>
+              ))}
+            </div>
+          </div>
+        );
+      } catch (e: any) {
+        output = <div className="text-xs font-mono text-terminal-high">Failed to query interfaces: {e.message}</div>;
+      }
     } else if (cleanCmd === 'nexus ingest' || cleanCmd === 'ingest' || cleanCmd === 'nexus capture' || cleanCmd === 'capture') {
       await triggerCaptureLive();
       setCommandInput('');
@@ -297,12 +361,14 @@ export default function App() {
       output = (
         <div className="text-xs font-mono text-zinc-400 space-y-1">
           <div>AVAILABLE COMMANDS:</div>
-          <div>  <span className="text-white font-semibold">nexus capture</span>  - Sniff and ingest LIVE host physical network traffic</div>
-          <div>  <span className="text-white font-semibold">nexus status</span>   - System status and subsystem health</div>
-          <div>  <span className="text-white font-semibold">nexus traffic</span>  - Live network traffic telemetry</div>
-          <div>  <span className="text-white font-semibold">nexus devices</span>  - List monitored enterprise assets</div>
-          <div>  <span className="text-white font-semibold">clear</span>          - Clear console buffer</div>
-          <div>  <span className="text-white font-semibold">help</span>           - Show this help menu</div>
+          <div>  <span className="text-white font-semibold">nexus packet-capture</span> - Capture real Python packets via Scapy</div>
+          <div>  <span className="text-white font-semibold">nexus interfaces</span>     - List detected host network interfaces</div>
+          <div>  <span className="text-white font-semibold">nexus capture</span>        - Sniff and ingest LIVE host network traffic</div>
+          <div>  <span className="text-white font-semibold">nexus status</span>         - System status and subsystem health</div>
+          <div>  <span className="text-white font-semibold">nexus traffic</span>        - Live network traffic telemetry</div>
+          <div>  <span className="text-white font-semibold">nexus devices</span>        - List monitored enterprise assets</div>
+          <div>  <span className="text-white font-semibold">clear</span>                - Clear console buffer</div>
+          <div>  <span className="text-white font-semibold">help</span>                 - Show this help menu</div>
         </div>
       );
     } else {
