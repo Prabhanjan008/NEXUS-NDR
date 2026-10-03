@@ -237,3 +237,39 @@ def stop_packet_capture():
     from app.services.packet_capture import capture_service
     return capture_service.stop_capture()
 
+
+# ============================================================================
+# PHASE 5: REAL PACKET-TO-FLOW ENGINE
+# ============================================================================
+
+class LiveFlowRequest(BaseModel):
+    iface: Optional[str] = Field(default=None, description="Network interface name")
+    count: Optional[int] = Field(default=20, description="Number of packets to capture and aggregate")
+    timeout: Optional[int] = Field(default=8, description="Capture timeout in seconds")
+    inactivity_timeout: Optional[float] = Field(default=2.0, description="Flow inactivity timeout in seconds")
+
+
+@router.post("/live-flow", tags=["Packet to Flow"])
+def execute_live_flow_engine(req: LiveFlowRequest = LiveFlowRequest(), db: Session = Depends(get_db)):
+    """
+    Executes Phase 5 Real Packet-to-Flow capture:
+    Sniffs real packets, aggregates by 5-tuple, calculates metrics,
+    and commits completed flows into the database as LIVE NetworkEvents.
+    """
+    from app.services.flow_aggregator import run_live_flow_engine
+    try:
+        res = run_live_flow_engine(
+            iface=req.iface,
+            packet_count=req.count or 20,
+            timeout_sec=req.timeout or 8,
+            inactivity_timeout=req.inactivity_timeout or 2.0,
+            db=db,
+        )
+        return res
+    except Exception as e:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Live flow engine failed: {str(e)}"
+        )
+
+

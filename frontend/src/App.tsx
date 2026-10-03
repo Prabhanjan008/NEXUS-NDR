@@ -327,6 +327,44 @@ export default function App() {
       } catch (e: any) {
         output = <div className="text-xs font-mono text-terminal-high">Packet capture error: {e.message}</div>;
       }
+    } else if (cleanCmd === 'nexus live-flow' || cleanCmd === 'live-flow' || cleanCmd === 'flow') {
+      try {
+        output = <div className="text-xs font-mono text-zinc-400">Capturing real packets, calculating 5-tuple flows & committing to database...</div>;
+        setCommandHistory((prev) => [...prev, { cmd: commandInput, output }]);
+
+        const flowRes = await fetch('/api/traffic/live-flow', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ count: 20, timeout: 8, inactivity_timeout: 2.0 }),
+        });
+        const flowData = await flowRes.json();
+
+        if (!flowRes.ok) {
+          throw new Error(flowData.detail || 'Live flow capture failed');
+        }
+
+        output = (
+          <div className="text-xs font-mono space-y-1 text-zinc-300 border-l-2 border-terminal-ok pl-2 my-1">
+            <div className="text-terminal-ok font-semibold">
+              [NEXUS FLOW ENGINE] 5-TUPLE AGGREGATION & DB PERSISTENCE COMPLETE
+            </div>
+            <div className="text-zinc-200">
+              Interface: <span className="text-white font-semibold">{flowData.interface}</span> | Packets Captured: <span className="text-emerald-400 font-semibold">{flowData.packets_captured}</span>
+            </div>
+            <div className="text-zinc-300">
+              Flows Created: {flowData.flows_created} | Flows Written to DB: <span className="text-white font-semibold">{flowData.flows_written_to_db}</span>
+            </div>
+            <div className="text-zinc-500 text-[11px]">
+              Database Inserts: {flowData.database_inserts_successful ? 'SUCCESSFUL (YES)' : 'PENDING'} | Source Type: {flowData.source_type} | Sample Data: NO
+            </div>
+          </div>
+        );
+
+        // Refresh dashboard tables
+        await fetchData();
+      } catch (e: any) {
+        output = <div className="text-xs font-mono text-terminal-high">Live flow error: {e.message}</div>;
+      }
     } else if (cleanCmd === 'nexus interfaces' || cleanCmd === 'interfaces') {
       try {
         const ifRes = await fetch('/api/traffic/packet-capture/interfaces');
@@ -361,6 +399,7 @@ export default function App() {
       output = (
         <div className="text-xs font-mono text-zinc-400 space-y-1">
           <div>AVAILABLE COMMANDS:</div>
+          <div>  <span className="text-white font-semibold">nexus live-flow</span>      - Real Scapy packet-to-flow aggregation & DB persistence</div>
           <div>  <span className="text-white font-semibold">nexus packet-capture</span> - Capture real Python packets via Scapy</div>
           <div>  <span className="text-white font-semibold">nexus interfaces</span>     - List detected host network interfaces</div>
           <div>  <span className="text-white font-semibold">nexus capture</span>        - Sniff and ingest LIVE host network traffic</div>

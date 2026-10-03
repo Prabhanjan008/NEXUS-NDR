@@ -13,12 +13,13 @@ class NetworkEvent(Base):
     source_device_id = Column(String(36), ForeignKey("devices.id"), nullable=False)
     source_ip = Column(String(45), nullable=False)
     destination_ip = Column(String(45), nullable=False)
-    source_port = Column(Integer, nullable=False)
-    destination_port = Column(Integer, nullable=False)
+    source_port = Column(Integer, nullable=True)
+    destination_port = Column(Integer, nullable=True)
     protocol = Column(String(16), nullable=False)  # TCP, UDP, ICMP
     packet_count = Column(Integer, nullable=False)
     byte_count = Column(BigInteger, nullable=False)
-    duration_ms = Column(Float, nullable=False)
+    duration = Column(Float, default=0.0, nullable=True)  # duration in seconds
+    duration_ms = Column(Float, default=0.0, nullable=False)
     packets_per_sec = Column(Float, default=0.0, nullable=False)
     bytes_per_sec = Column(Float, default=0.0, nullable=False)
     traffic_scope = Column(String(16), default="INTERNAL", nullable=False)  # INTERNAL, EXTERNAL, MIXED, UNKNOWN
