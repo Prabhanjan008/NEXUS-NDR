@@ -186,7 +186,8 @@ export default function App() {
         const detResultsRes = await fetch(`/api/ml/detection/results?limit=50${filterQuery}`);
         if (detResultsRes.ok) {
           const detResultsData = await detResultsRes.json();
-          setDetectionResults(detResultsData.items || []);
+          const records = detResultsData.results || detResultsData.items || [];
+          setDetectionResults(Array.isArray(records) ? records : []);
         }
       } catch (detResultsErr: any) {
         console.error('Failed to fetch detection results:', detResultsErr);
@@ -703,18 +704,21 @@ export default function App() {
             <div>ANOMALOUS FLOWS:     <span className="text-red-400 font-bold">{st.anomalous_flows_count?.toLocaleString() || 0}</span></div>
             <div>DUPLICATES PREVENTED: <span className="text-zinc-400">{st.duplicates_prevented || 0}</span></div>
             <div className="pt-1 text-zinc-400 font-semibold">LATEST SCORED FLOWS:</div>
-            {res.items && res.items.length > 0 ? (
-              res.items.slice(0, 5).map((d: any, idx: number) => (
-                <div key={idx} className="flex justify-between max-w-xl text-[11px]">
-                  <span className="text-zinc-300">{d.source_ip}:{d.source_port} &rarr; {d.destination_ip}:{d.destination_port} ({d.protocol})</span>
-                  <span className={d.decision === 'ANOMALOUS' ? 'text-red-400 font-bold' : 'text-emerald-400'}>
-                    s={d.anomaly_score?.toFixed(4)} [{d.decision}]
-                  </span>
-                </div>
-              ))
-            ) : (
-              <div className="text-zinc-500">NO DETECTIONS AVAILABLE</div>
-            )}
+            {(() => {
+              const flowList = res.results || res.items || [];
+              return flowList.length > 0 ? (
+                flowList.slice(0, 5).map((d: any, idx: number) => (
+                  <div key={idx} className="flex justify-between max-w-xl text-[11px]">
+                    <span className="text-zinc-300">{d.source_ip}:{d.source_port} &rarr; {d.destination_ip}:{d.destination_port} ({d.protocol})</span>
+                    <span className={d.decision === 'ANOMALOUS' ? 'text-red-400 font-bold' : 'text-emerald-400'}>
+                      s={d.anomaly_score?.toFixed(4)} [{d.decision}]
+                    </span>
+                  </div>
+                ))
+              ) : (
+                <div className="text-zinc-500">NO DETECTIONS AVAILABLE</div>
+              );
+            })()}
           </div>
         );
       } catch (e: any) {

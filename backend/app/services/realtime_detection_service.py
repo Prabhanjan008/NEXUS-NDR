@@ -773,6 +773,7 @@ class RealtimeDetectionService:
                 "calibration_version": self.calibration_version,
                 "threshold_used": self.threshold_value,
                 "results": items,
+                "items": items,
             }
         finally:
             if owns_session:
