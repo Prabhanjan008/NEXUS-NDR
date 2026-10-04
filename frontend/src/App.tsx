@@ -25,6 +25,11 @@ import {
   ResponsiveContainer,
   Cell,
 } from 'recharts';
+import {
+  RealtimeDetectionPanel,
+  DetectionStatus,
+  DetectionResultItem,
+} from './components/detection/RealtimeDetectionPanel';
 
 interface DashboardStats {
   status: string;
@@ -83,7 +88,7 @@ function formatBytes(bytes: number): string {
 }
 
 export default function App() {
-  const [activeTab, setActiveTab] = useState<'dashboard' | 'traffic'>('dashboard');
+  const [activeTab, setActiveTab] = useState<'dashboard' | 'detections' | 'traffic'>('dashboard');
   const [stats, setStats] = useState<DashboardStats | null>(null);
   const [analytics, setAnalytics] = useState<TrafficAnalytics | null>(null);
   const [events, setEvents] = useState<NetworkEvent[]>([]);
@@ -91,6 +96,13 @@ export default function App() {
   const [ingesting, setIngesting] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
   const [lastCheck, setLastCheck] = useState<string>('');
+
+  // Phase 10 Real-Time Anomaly Detection State
+  const [detectionStatus, setDetectionStatus] = useState<DetectionStatus | null>(null);
+  const [detectionResults, setDetectionResults] = useState<DetectionResultItem[]>([]);
+  const [selectedDetection, setSelectedDetection] = useState<DetectionResultItem | null>(null);
+  const [detectionFilter, setDetectionFilter] = useState<'ALL' | 'ANOMALOUS' | 'NORMAL'>('ALL');
+  const [detectionError, setDetectionError] = useState<string | null>(null);
 
   // Filters for traffic view
   const [scopeFilter, setScopeFilter] = useState<string>('ALL');
@@ -153,6 +165,33 @@ export default function App() {
         // Live monitor polling fallback
       }
 
+      // Fetch Real-Time ML Anomaly Detection Status (Requirement 1-5, 11)
+      try {
+        const detStatusRes = await fetch('/api/ml/detection/status');
+        if (detStatusRes.ok) {
+          const detStatusData: DetectionStatus = await detStatusRes.json();
+          setDetectionStatus(detStatusData);
+          setDetectionError(null);
+        } else {
+          const errDetail = await detStatusRes.text();
+          setDetectionError(`Detection status returned HTTP ${detStatusRes.status}: ${errDetail}`);
+        }
+      } catch (detErr: any) {
+        setDetectionError(detErr.message || 'Detection status API unavailable');
+      }
+
+      // Fetch Real-Time ML Detection Results (Requirement 6-8, 10)
+      try {
+        const filterQuery = detectionFilter !== 'ALL' ? `&status_filter=${detectionFilter}` : '';
+        const detResultsRes = await fetch(`/api/ml/detection/results?limit=50${filterQuery}`);
+        if (detResultsRes.ok) {
+          const detResultsData = await detResultsRes.json();
+          setDetectionResults(detResultsData.items || []);
+        }
+      } catch (detResultsErr: any) {
+        console.error('Failed to fetch detection results:', detResultsErr);
+      }
+
       setLastCheck(new Date().toLocaleTimeString());
     } catch (err: any) {
       setError(err.message || 'Error fetching telemetry data');
@@ -163,11 +202,11 @@ export default function App() {
 
   useEffect(() => {
     fetchData();
-    // Faster poll interval (3s) when monitoring is active, otherwise 8s
-    const pollInterval = monitorStatus === 'RUNNING' ? 3000 : 8000;
+    // Dynamic periodic polling: 2.5s when live monitor is running, 8s when stopped
+    const pollInterval = monitorStatus === 'RUNNING' ? 2500 : 8000;
     const interval = setInterval(fetchData, pollInterval);
     return () => clearInterval(interval);
-  }, [monitorStatus]);
+  }, [monitorStatus, detectionFilter]);
 
   const toggleLiveMonitor = async () => {
     try {
@@ -230,48 +269,6 @@ export default function App() {
     }
   };
 
-  const triggerIngestSample = async () => {
-    try {
-      setIngesting(true);
-      const res = await fetch('/api/traffic/ingest', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ file_path: 'data/samples/sample_flows.csv' }),
-      });
-      if (!res.ok) {
-        const errData = await res.json();
-        throw new Error(errData.detail || 'Ingestion failed');
-      }
-      const data = await res.json();
-      
-      // Update terminal with ingestion report
-      setCommandHistory((prev) => [
-        ...prev,
-        {
-          cmd: 'nexus ingest data/samples/sample_flows.csv',
-          output: (
-            <div className="text-xs font-mono text-zinc-300 space-y-1 border-l-2 border-terminal-ok pl-2 my-1">
-              <div className="text-terminal-ok font-semibold">INGESTION COMPLETE: {data.dataset}</div>
-              <div>Flows stored: {data.events_stored} | Devices identified: {data.devices_found}</div>
-              <div>Internal: {data.statistics?.internal_flows} | External: {data.statistics?.external_flows}</div>
-              <div>Total volume: {formatBytes(data.statistics?.total_bytes || 0)}</div>
-            </div>
-          ),
-        },
-      ]);
-      await fetchData();
-    } catch (err: any) {
-      setCommandHistory((prev) => [
-        ...prev,
-        {
-          cmd: 'nexus ingest',
-          output: <div className="text-xs font-mono text-terminal-high">ERROR: {err.message}</div>,
-        },
-      ]);
-    } finally {
-      setIngesting(false);
-    }
-  };
 
   const triggerCaptureLive = async () => {
     try {
@@ -323,11 +320,12 @@ export default function App() {
     if (cleanCmd === 'nexus status' || cleanCmd === 'status') {
       output = (
         <div className="text-xs font-mono space-y-1 text-zinc-300">
-          <div>FASTAPI BACKEND: [ONLINE] (v1.0.0)</div>
-          <div>DATABASE: [CONNECTED]</div>
-          <div>ML ANOMALY ENGINE: [STANDBY] (Awaiting Phase 4)</div>
-          <div>TRAFFIC INGESTION: [{stats?.traffic_pipeline_status || 'READY'}] ({stats?.events_count || 0} events)</div>
-          <div>MONITORED DEVICES: {stats?.devices_count || 0} active hosts</div>
+          <div>FASTAPI BACKEND:     [ONLINE] (v1.0.0)</div>
+          <div>DATABASE:            [CONNECTED] (PostgreSQL/SQLite)</div>
+          <div>ML ANOMALY ENGINE:   [{detectionStatus?.is_ready ? 'ONLINE (ACTIVE)' : 'INITIALIZING'}] ({detectionStatus?.model_version || '--'} | Dynamic Thresh: {detectionStatus?.threshold_used !== undefined ? detectionStatus.threshold_used.toFixed(4) : '--'})</div>
+          <div>TRAFFIC INGESTION:   [{stats?.traffic_pipeline_status || 'READY'}] ({stats?.events_count || 0} events)</div>
+          <div>MONITORED DEVICES:   {stats?.devices_count || 0} active hosts</div>
+          <div>SCORED FLOWS:        {detectionStatus?.total_flows_scored || 0} ({detectionStatus?.anomalous_flows_count || 0} anomalous)</div>
         </div>
       );
     } else if (cleanCmd === 'nexus capture' || cleanCmd === 'capture') {
@@ -683,7 +681,54 @@ export default function App() {
       } catch (e: any) {
         output = <div className="text-xs font-mono text-terminal-high">Calibration error: {e.message}</div>;
       }
-    } else if (cleanCmd === 'nexus ingest' || cleanCmd === 'ingest' || cleanCmd === 'nexus capture' || cleanCmd === 'capture') {
+    } else if (cleanCmd === 'nexus detect' || cleanCmd === 'nexus detections' || cleanCmd === 'detect' || cleanCmd === 'detections' || cleanCmd === 'anomalies') {
+      try {
+        const [stRes, resRes] = await Promise.all([
+          fetch('/api/ml/detection/status'),
+          fetch('/api/ml/detection/results?limit=5'),
+        ]);
+        const st = await stRes.json();
+        const res = await resRes.json();
+        output = (
+          <div className="text-xs font-mono space-y-1 text-zinc-300 border-l-2 border-terminal-ok pl-2 my-1">
+            <div className="text-terminal-ok font-semibold">
+              [NEXUS ML] REAL-TIME ANOMALY DETECTION ENGINE
+            </div>
+            <div>STATUS:              <span className="text-white font-semibold">{st.status}</span> ({st.is_ready ? 'ONLINE' : 'INITIALIZING'})</div>
+            <div>MODEL:               <span className="text-white font-semibold">{st.model_version}</span></div>
+            <div>CALIBRATION:         <span className="text-emerald-400 font-semibold">{st.calibration_version}</span></div>
+            <div>DYNAMIC THRESHOLD:   <span className="text-amber-400 font-bold">{st.threshold_used !== undefined ? st.threshold_used.toFixed(4) : '--'}</span> ({st.threshold_strategy || 'quantile'})</div>
+            <div>SCORED FLOWS:        <span className="text-white font-semibold">{st.total_flows_scored?.toLocaleString() || 0}</span></div>
+            <div>NORMAL FLOWS:        <span className="text-emerald-400 font-semibold">{st.normal_flows_count?.toLocaleString() || 0}</span></div>
+            <div>ANOMALOUS FLOWS:     <span className="text-red-400 font-bold">{st.anomalous_flows_count?.toLocaleString() || 0}</span></div>
+            <div>DUPLICATES PREVENTED: <span className="text-zinc-400">{st.duplicates_prevented || 0}</span></div>
+            <div className="pt-1 text-zinc-400 font-semibold">LATEST SCORED FLOWS:</div>
+            {res.items && res.items.length > 0 ? (
+              res.items.slice(0, 5).map((d: any, idx: number) => (
+                <div key={idx} className="flex justify-between max-w-xl text-[11px]">
+                  <span className="text-zinc-300">{d.source_ip}:{d.source_port} &rarr; {d.destination_ip}:{d.destination_port} ({d.protocol})</span>
+                  <span className={d.decision === 'ANOMALOUS' ? 'text-red-400 font-bold' : 'text-emerald-400'}>
+                    s={d.anomaly_score?.toFixed(4)} [{d.decision}]
+                  </span>
+                </div>
+              ))
+            ) : (
+              <div className="text-zinc-500">NO DETECTIONS AVAILABLE</div>
+            )}
+          </div>
+        );
+      } catch (e: any) {
+        output = <div className="text-xs font-mono text-terminal-high">Detection query error: {e.message}</div>;
+      }
+    } else if (cleanCmd === 'nexus ingest' || cleanCmd === 'ingest') {
+      output = (
+        <div className="text-xs font-mono text-zinc-400 space-y-1 border-l-2 border-amber-600 pl-2 my-1">
+          <div className="text-amber-400 font-semibold">[POLICY ENFORCEMENT] SYNTHETIC CSV INGESTION DISABLED</div>
+          <div>NEXUS-NDR strictly ingests authentic LIVE traffic (source_type='LIVE') to prevent model poisoning.</div>
+          <div>Use 'nexus live-monitor start' or 'nexus capture' for authentic network telemetry.</div>
+        </div>
+      );
+    } else if (cleanCmd === 'nexus capture' || cleanCmd === 'capture') {
       await triggerCaptureLive();
       setCommandInput('');
       return;
@@ -695,6 +740,7 @@ export default function App() {
       output = (
         <div className="text-xs font-mono text-zinc-400 space-y-1">
           <div>AVAILABLE COMMANDS:</div>
+          <div>  <span className="text-white font-semibold">nexus detect</span>         - Real-time ML anomaly detection telemetry & latest results</div>
           <div>  <span className="text-white font-semibold">nexus calibrate</span>      - Calibrate score baseline and anomaly decision thresholds</div>
           <div>  <span className="text-white font-semibold">nexus ml-train</span>       - Train Isolation Forest model on real LIVE flow records</div>
           <div>  <span className="text-white font-semibold">nexus features</span>       - Phase 7 Real Live ML feature pipeline & statistics</div>
@@ -747,6 +793,21 @@ export default function App() {
               [ DASHBOARD ]
             </button>
             <button
+              onClick={() => setActiveTab('detections')}
+              className={`px-3 py-1 rounded transition-colors flex items-center space-x-1.5 ${
+                activeTab === 'detections'
+                  ? 'bg-zinc-800 text-white border border-terminal-border'
+                  : 'text-zinc-400 hover:text-white'
+              }`}
+            >
+              <span>[ REAL-TIME DETECTIONS ]</span>
+              {detectionStatus && detectionStatus.anomalous_flows_count > 0 && (
+                <span className="px-1.5 py-0.2 rounded-full text-[10px] bg-red-950 text-red-400 border border-red-800 font-bold">
+                  {detectionStatus.anomalous_flows_count}
+                </span>
+              )}
+            </button>
+            <button
               onClick={() => setActiveTab('traffic')}
               className={`px-3 py-1 rounded transition-colors ${
                 activeTab === 'traffic'
@@ -796,9 +857,9 @@ export default function App() {
         <div className="terminal-card p-5 rounded-sm flex items-center justify-between">
           <div>
             <div className="flex items-center space-x-2 mb-1">
-              <span className="font-mono text-xs text-zinc-500 uppercase">Phase 6 Operational</span>
+              <span className="font-mono text-xs text-zinc-500 uppercase">Phase 10 Operational</span>
               <span className="text-xs text-zinc-600">::</span>
-              <span className="font-mono text-xs text-zinc-400">Continuous Real Live Flow Pipeline</span>
+              <span className="font-mono text-xs text-zinc-400">Real-Time Live Anomaly Detection Pipeline</span>
             </div>
             <h1 className="text-2xl font-mono font-bold tracking-tight text-white">
               NETWORK DETECTION & RESPONSE
@@ -865,12 +926,21 @@ export default function App() {
           <div className="terminal-card p-4">
             <div className="flex items-center justify-between mb-2">
               <span className="text-xs font-mono text-zinc-400">ML ANOMALY ENGINE</span>
-              <Shield className="w-4 h-4 text-zinc-500" />
+              <Shield className={`w-4 h-4 ${detectionStatus?.is_ready ? 'text-emerald-400' : 'text-zinc-500'}`} />
             </div>
-            <div className="text-base font-mono font-semibold text-zinc-300 flex items-center space-x-1.5">
-              <div className="w-2 h-2 rounded-full bg-zinc-500" /> <span>STANDBY</span>
+            <div className={`text-base font-mono font-semibold flex items-center space-x-1.5 ${
+              detectionStatus?.is_ready ? 'text-terminal-ok' : 'text-zinc-300'
+            }`}>
+              <div className={`w-2 h-2 rounded-full ${
+                detectionStatus?.is_ready ? 'bg-emerald-400 animate-pulse' : 'bg-zinc-500'
+              }`} />
+              <span>{detectionStatus?.is_ready ? 'ONLINE (ACTIVE)' : 'INITIALIZING'}</span>
             </div>
-            <span className="text-[11px] font-mono text-zinc-500 block mt-1">Awaiting Phase 4</span>
+            <span className="text-[11px] font-mono text-zinc-400 block mt-1 truncate">
+              {detectionStatus?.model_version
+                ? `${detectionStatus.model_version} | THRESH: ${detectionStatus.threshold_used !== undefined ? detectionStatus.threshold_used.toFixed(4) : '--'}`
+                : 'Connecting to ML API...'}
+            </span>
           </div>
 
           <div className="terminal-card p-4">
@@ -941,6 +1011,20 @@ export default function App() {
               </div>
             </div>
 
+            {/* Phase 10 Real-Time Anomaly Detection & SOC Investigation Panel */}
+            <RealtimeDetectionPanel
+              status={detectionStatus}
+              results={detectionResults}
+              selectedDetection={selectedDetection}
+              onSelectDetection={setSelectedDetection}
+              filter={detectionFilter}
+              onFilterChange={setDetectionFilter}
+              isMonitorRunning={monitorStatus === 'RUNNING'}
+              error={detectionError}
+              onRefresh={fetchData}
+              loading={loading}
+            />
+
             {/* Top Devices Table */}
             <div className="terminal-card p-5 rounded-sm">
               <div className="flex items-center justify-between border-b border-terminal-border pb-3 mb-4">
@@ -995,7 +1079,25 @@ export default function App() {
           </div>
         )}
 
-        {/* TAB 2: TRAFFIC ANALYTICS VIEW */}
+        {/* TAB 2: REAL-TIME ANOMALY DETECTIONS DEDICATED VIEW */}
+        {activeTab === 'detections' && (
+          <div className="space-y-6">
+            <RealtimeDetectionPanel
+              status={detectionStatus}
+              results={detectionResults}
+              selectedDetection={selectedDetection}
+              onSelectDetection={setSelectedDetection}
+              filter={detectionFilter}
+              onFilterChange={setDetectionFilter}
+              isMonitorRunning={monitorStatus === 'RUNNING'}
+              error={detectionError}
+              onRefresh={fetchData}
+              loading={loading}
+            />
+          </div>
+        )}
+
+        {/* TAB 3: TRAFFIC ANALYTICS VIEW */}
         {activeTab === 'traffic' && (
           <div className="space-y-6">
             {/* Visual Charts: Protocol Distribution & Scope Breakdown */}
@@ -1202,7 +1304,7 @@ export default function App() {
               <Terminal className="w-3.5 h-3.5 text-zinc-300" />
               <span>NEXUS-SOC-TERMINAL :: CONSOLE INTERFACE</span>
             </div>
-            <span className="text-[11px] font-mono text-zinc-500">COMMANDS: status | traffic | devices | ingest | help</span>
+            <span className="text-[11px] font-mono text-zinc-500">COMMANDS: status | detect | traffic | devices | live-monitor | help</span>
           </div>
 
           <div className="flex-1 p-4 overflow-y-auto space-y-3 font-mono text-xs bg-terminal-black">
@@ -1232,7 +1334,7 @@ export default function App() {
               type="text"
               value={commandInput}
               onChange={(e) => setCommandInput(e.target.value)}
-              placeholder="nexus status  (try: nexus traffic, nexus devices, nexus ingest)"
+              placeholder="nexus status  (try: nexus detect, nexus live-monitor start, nexus traffic)"
               className="flex-1 bg-transparent font-mono text-xs text-white placeholder-zinc-600 focus:outline-none"
             />
             <button
@@ -1247,7 +1349,7 @@ export default function App() {
 
       {/* Footer */}
       <footer className="border-t border-terminal-border px-6 py-2 bg-terminal-surface text-center font-mono text-[11px] text-zinc-600">
-        NEXUS-NDR // PHASE 2 INGESTION & FEATURE PIPELINE VERIFIED // MONOCHROME TERMINAL SOC SYSTEM
+        NEXUS-NDR // PHASE 10 REAL-TIME ANOMALY PIPELINE VERIFIED // MONOCHROME TERMINAL SOC SYSTEM
       </footer>
     </div>
   );

@@ -657,6 +657,31 @@ class RealtimeDetectionService:
     def get_detection_status(self, db: Optional[Session] = None) -> Dict[str, Any]:
         """Provides current operational status and cumulative telemetry counters."""
         with self._lock:
+            total_scored = self.total_flows_scored
+            normal_count = self.normal_flows_count
+            anomalous_count = self.anomalous_flows_count
+
+            if db is not None:
+                try:
+                    db_total = (
+                        db.query(CalibrationResult)
+                        .filter(CalibrationResult.calibration_version == self.calibration_version)
+                        .count()
+                    )
+                    db_anom = (
+                        db.query(CalibrationResult)
+                        .filter(
+                            CalibrationResult.calibration_version == self.calibration_version,
+                            CalibrationResult.calibrated_status == "ANOMALOUS",
+                        )
+                        .count()
+                    )
+                    total_scored = max(total_scored, db_total)
+                    anomalous_count = max(anomalous_count, db_anom)
+                    normal_count = max(normal_count, total_scored - anomalous_count)
+                except Exception as e:
+                    logger.debug(f"[REALTIME DETECTION] Error reading db counts in get_detection_status: {e}")
+
             return {
                 "status": "READY" if self.is_ready else "ERROR",
                 "is_ready": self.is_ready,
@@ -665,9 +690,9 @@ class RealtimeDetectionService:
                 "threshold_used": self.threshold_value,
                 "threshold_strategy": self.threshold_strategy,
                 "threshold_percentile": self.threshold_percentile,
-                "total_flows_scored": self.total_flows_scored,
-                "normal_flows_count": self.normal_flows_count,
-                "anomalous_flows_count": self.anomalous_flows_count,
+                "total_flows_scored": total_scored,
+                "normal_flows_count": normal_count,
+                "anomalous_flows_count": anomalous_count,
                 "duplicates_prevented": self.duplicates_prevented,
                 "test_flows_rejected": self.test_flows_rejected,
                 "model_errors_count": self.model_errors_count,
