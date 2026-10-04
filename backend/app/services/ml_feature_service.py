@@ -101,6 +101,8 @@ class FeatureExtractionResult:
     feature_statistics: Dict[str, Dict[str, float]]
     categorical_mappings: Dict[str, Dict[str, int]]
     scaler_type: str
+    scaler: Optional[Any] = None
+    pipeline: Optional[Any] = None
     extracted_at: datetime = field(default_factory=datetime.utcnow)
 
     def to_summary(self) -> Dict[str, Any]:
@@ -333,6 +335,40 @@ class MLFeaturePipeline:
         """Fits pipeline on clean records and returns transformed matrices."""
         return self.fit(clean_records).transform(clean_records)
 
+    @classmethod
+    def from_artifact(cls, artifact: Dict[str, Any]) -> "MLFeaturePipeline":
+        """
+        Reconstructs an MLFeaturePipeline instance directly from saved model artifact metadata.
+        Restores categorical encoders, feature columns, and fitted scaler if present.
+        """
+        pipeline = cls(scaler_type=artifact.get("scaler_type", "robust"))
+        if "categorical_mappings" in artifact:
+            cat = artifact["categorical_mappings"]
+            if "protocol" in cat:
+                pipeline.protocol_encoder = CategoricalEncoder.from_dict("protocol", cat["protocol"])
+            if "traffic_scope" in cat:
+                pipeline.traffic_scope_encoder = CategoricalEncoder.from_dict("traffic_scope", cat["traffic_scope"])
+        if "feature_columns" in artifact:
+            pipeline.feature_columns = list(artifact["feature_columns"])
+        if artifact.get("scaler") is not None:
+            pipeline.scaler = artifact["scaler"]
+            pipeline.is_fitted = True
+        return pipeline
+
+    def transform_events(
+        self,
+        events: List[NetworkEvent],
+    ) -> Tuple[pd.DataFrame, np.ndarray, List[str], List[Dict[str, Any]]]:
+        """
+        Cleans and transforms a batch of NetworkEvent instances using already fitted encoders and scaler.
+        Returns: (X_raw, X_scaled, event_ids, valid_records)
+        """
+        valid_records, _, _ = self.clean_records(events)
+        if not valid_records:
+            return pd.DataFrame(), np.empty((0, len(self.feature_columns))), [], []
+        X_raw, X_scaled, event_ids = self.transform(valid_records)
+        return X_raw, X_scaled, event_ids, valid_records
+
 
 class MLFeatureService:
     """
@@ -405,6 +441,8 @@ class MLFeatureService:
                 feature_statistics=feature_statistics,
                 categorical_mappings=categorical_mappings,
                 scaler_type=scaler_type,
+                scaler=pipeline.scaler,
+                pipeline=pipeline,
             )
 
             logger.info(

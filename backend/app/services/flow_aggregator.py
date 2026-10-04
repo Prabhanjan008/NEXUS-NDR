@@ -357,6 +357,22 @@ class FlowAggregator:
                     self.flows_written_to_db += inserted_count
                 logger.info(f"Persisted {inserted_count} completed LIVE flows to database.")
 
+                # Real-Time Live Anomaly Detection (Phase 10)
+                try:
+                    from app.services.realtime_detection_service import realtime_detection_service
+                    if realtime_detection_service.is_ready:
+                        scored_results = realtime_detection_service.score_batch(events_to_insert, db=db)
+                        if scored_results:
+                            anom_count = sum(1 for r in scored_results if r["decision"] == "ANOMALOUS")
+                            logger.info(
+                                f"[REALTIME DETECTION] Scored {len(scored_results)} new LIVE flows. "
+                                f"Anomalies: {anom_count} | Normal: {len(scored_results) - anom_count}"
+                            )
+                except Exception as ml_err:
+                    logger.error(
+                        f"[REALTIME DETECTION] Real-time detection error (packet capture continuing): {ml_err}"
+                    )
+
         except Exception as e:
             db.rollback()
             # Restore flows if insert failed

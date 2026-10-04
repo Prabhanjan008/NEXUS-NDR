@@ -318,3 +318,161 @@ def get_calibrated_results(
         )
 
 
+# =========================================================================
+# Phase 10: Real-Time Live Anomaly Detection Endpoints
+# =========================================================================
+
+class DetectLiveFlowRequest(BaseModel):
+    event_id: Optional[str] = Field(None, description="NetworkEvent ID of the LIVE flow to detect")
+    source_ip: Optional[str] = Field(None, description="Source IP for ad-hoc flow detection")
+    destination_ip: Optional[str] = Field(None, description="Destination IP")
+    source_port: Optional[int] = Field(0, description="Source port")
+    destination_port: Optional[int] = Field(0, description="Destination port")
+    protocol: Optional[str] = Field("TCP", description="Protocol")
+    packet_count: Optional[int] = Field(1, ge=1, description="Packet count")
+    byte_count: Optional[int] = Field(64, ge=0, description="Byte count")
+    duration: Optional[float] = Field(0.01, ge=0.0, description="Flow duration in seconds")
+    traffic_scope: Optional[str] = Field("EXTERNAL", description="Traffic scope: 'INTERNAL' or 'EXTERNAL'")
+
+
+@router.post("/detect/live-flow")
+def detect_live_flow(
+    request: Optional[DetectLiveFlowRequest] = None,
+    db: Session = Depends(get_db),
+) -> Dict[str, Any]:
+    """
+    Executes real-time anomaly detection on a real LIVE network flow.
+    Loads the existing Isolation Forest model artifact and calibrated threshold.
+    Strictly excludes TEST data. Decides NORMAL or ANOMALOUS, and persists the result.
+    """
+    from app.services.realtime_detection_service import realtime_detection_service
+    from app.models.network_event import NetworkEvent
+    from app.models.device import Device
+    import uuid
+
+    if not realtime_detection_service.is_ready:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=f"Real-time detection engine is not ready: {realtime_detection_service.load_error or 'artifacts missing'}",
+        )
+
+    try:
+        req = request or DetectLiveFlowRequest()
+        if req.event_id:
+            # Query existing NetworkEvent by ID
+            event = db.query(NetworkEvent).filter(NetworkEvent.id == req.event_id).first()
+            if not event:
+                raise HTTPException(
+                    status_code=status.HTTP_404_NOT_FOUND,
+                    detail=f"NetworkEvent with id '{req.event_id}' not found.",
+                )
+            if event.source_type != "LIVE":
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail=f"Only LIVE network events can be processed. Found source_type='{event.source_type}'.",
+                )
+        else:
+            # Create a real LIVE network event record for the specified parameters
+            src_ip = req.source_ip or "192.168.1.100"
+            dev = db.query(Device).filter(Device.ip_address == src_ip).first()
+            if not dev:
+                clean_ip = src_ip.replace(".", "-").replace(":", "-")
+                dev = Device(
+                    id=str(uuid.uuid4()),
+                    device_id=f"DEV-{clean_ip}",
+                    ip_address=src_ip,
+                    mac_address="UNKNOWN",
+                    hostname="UNKNOWN",
+                    device_type="HOST",
+                    status="ACTIVE",
+                    source_type="LIVE",
+                )
+                db.add(dev)
+                db.flush()
+
+            safe_duration = max(req.duration or 0.001, 0.001)
+            pps = round(req.packet_count / safe_duration, 2)
+            bps = round(req.byte_count / safe_duration, 2)
+
+            event = NetworkEvent(
+                id=str(uuid.uuid4()),
+                source_device_id=dev.id,
+                source_ip=src_ip,
+                destination_ip=req.destination_ip or "8.8.8.8",
+                source_port=req.source_port or 0,
+                destination_port=req.destination_port or 0,
+                protocol=req.protocol or "TCP",
+                packet_count=req.packet_count or 1,
+                byte_count=req.byte_count or 64,
+                duration=round(req.duration or 0.01, 4),
+                duration_ms=round((req.duration or 0.01) * 1000.0, 2),
+                packets_per_sec=pps,
+                bytes_per_sec=bps,
+                traffic_scope=req.traffic_scope or "EXTERNAL",
+                is_external=(req.traffic_scope == "EXTERNAL"),
+                source_type="LIVE",  # Strictly LIVE
+            )
+            db.add(event)
+            db.commit()
+            db.refresh(event)
+
+        result = realtime_detection_service.score_single_event(event=event, db=db)
+        return result
+
+    except HTTPException:
+        raise
+    except ValueError as ve:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=str(ve),
+        )
+    except Exception as e:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"Real-time detection failed: {str(e)}",
+        )
+
+
+@router.get("/detection/status")
+def get_realtime_detection_status(db: Session = Depends(get_db)) -> Dict[str, Any]:
+    """
+    Returns the current operational status, threshold used, and cumulative
+    detection telemetry from the real-time anomaly detection engine.
+    """
+    from app.services.realtime_detection_service import realtime_detection_service
+    try:
+        return realtime_detection_service.get_detection_status(db=db)
+    except Exception as e:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"Failed to fetch real-time detection status: {str(e)}",
+        )
+
+
+@router.get("/detection/results")
+def get_realtime_detection_results(
+    limit: int = Query(50, ge=1, le=1000, description="Maximum number of detection records to return"),
+    offset: int = Query(0, ge=0, description="Record pagination offset"),
+    status_filter: Optional[str] = Query(None, description="Filter by decision: 'ANOMALOUS' or 'NORMAL'"),
+    db: Session = Depends(get_db),
+) -> Dict[str, Any]:
+    """
+    Returns recent real-time flow detection results with anomaly scores,
+    threshold decisions, and flow parameters.
+    """
+    from app.services.realtime_detection_service import realtime_detection_service
+    try:
+        return realtime_detection_service.get_recent_results(
+            limit=limit,
+            offset=offset,
+            status_filter=status_filter,
+            db=db,
+        )
+    except Exception as e:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"Failed to fetch detection results: {str(e)}",
+        )
+
+
+
