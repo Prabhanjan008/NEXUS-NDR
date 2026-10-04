@@ -475,4 +475,121 @@ def get_realtime_detection_results(
         )
 
 
+# ============================================================================
+# Phase 11: Real Alert Management Endpoints
+# ============================================================================
+
+@router.get("/alerts")
+def get_alerts(
+    limit: int = Query(50, ge=1, le=1000, description="Maximum number of alerts to return"),
+    offset: int = Query(0, ge=0, description="Pagination offset"),
+    status: Optional[str] = Query(None, description="Filter by status: 'OPEN', 'ACKNOWLEDGED', 'RESOLVED'"),
+    severity: Optional[str] = Query(None, description="Filter by severity: 'MEDIUM', 'HIGH', 'CRITICAL'"),
+    db: Session = Depends(get_db),
+) -> Dict[str, Any]:
+    """
+    Returns paginated real alerts originating from authentic LIVE network events.
+    """
+    from app.services.alert_service import alert_service
+    try:
+        return alert_service.get_alerts(
+            limit=limit,
+            offset=offset,
+            status_filter=status,
+            severity_filter=severity,
+            db=db,
+        )
+    except Exception as e:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"Failed to fetch alerts: {str(e)}",
+        )
+
+
+@router.get("/alerts/summary")
+def get_alerts_summary(db: Session = Depends(get_db)) -> Dict[str, Any]:
+    """
+    Returns aggregated real alert metrics directly from the database:
+    total_open, total_acknowledged, total_resolved, medium_count, high_count, critical_count.
+    """
+    from app.services.alert_service import alert_service
+    try:
+        return alert_service.get_alerts_summary(db=db)
+    except Exception as e:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"Failed to fetch alerts summary: {str(e)}",
+        )
+
+
+@router.get("/alerts/{alert_id}")
+def get_alert_details(alert_id: str, db: Session = Depends(get_db)) -> Dict[str, Any]:
+    """
+    Returns full details of an individual alert and its linked authentic LIVE NetworkEvent.
+    """
+    from app.services.alert_service import alert_service
+    try:
+        details = alert_service.get_alert_details(alert_id=alert_id, db=db)
+        if not details:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail=f"Alert '{alert_id}' not found.",
+            )
+        return details
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"Failed to fetch alert details: {str(e)}",
+        )
+
+
+@router.post("/alerts/{alert_id}/acknowledge")
+def acknowledge_alert(alert_id: str, db: Session = Depends(get_db)) -> Dict[str, Any]:
+    """
+    Acknowledge an OPEN alert, transitioning it to ACKNOWLEDGED state.
+    """
+    from app.services.alert_service import alert_service
+    try:
+        alert = alert_service.acknowledge_alert(alert_id=alert_id, db=db)
+        return {
+            "id": alert.id,
+            "status": alert.status,
+            "acknowledged_at": alert.acknowledged_at.isoformat() if alert.acknowledged_at else None,
+            "message": "Alert acknowledged successfully.",
+        }
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"Failed to acknowledge alert: {str(e)}",
+        )
+
+
+@router.post("/alerts/{alert_id}/resolve")
+def resolve_alert(alert_id: str, db: Session = Depends(get_db)) -> Dict[str, Any]:
+    """
+    Resolve an OPEN or ACKNOWLEDGED alert, transitioning it to RESOLVED state.
+    """
+    from app.services.alert_service import alert_service
+    try:
+        alert = alert_service.resolve_alert(alert_id=alert_id, db=db)
+        return {
+            "id": alert.id,
+            "status": alert.status,
+            "resolved_at": alert.resolved_at.isoformat() if alert.resolved_at else None,
+            "message": "Alert resolved successfully.",
+        }
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"Failed to resolve alert: {str(e)}",
+        )
+
+
+
 

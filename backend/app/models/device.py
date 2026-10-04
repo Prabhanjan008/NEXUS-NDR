@@ -27,4 +27,3 @@ class Device(Base):
     # Relationships
     events = relationship("NetworkEvent", back_populates="device", cascade="all, delete-orphan")
     anomalies = relationship("Anomaly", back_populates="device", cascade="all, delete-orphan")
-    alerts = relationship("Alert", back_populates="device", cascade="all, delete-orphan")

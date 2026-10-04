@@ -50,6 +50,11 @@ export interface DetectionResultItem {
   model_version: string;
   calibration_version: string;
   source_type: string;
+  severity?: string;
+  status?: string;
+  alert_status?: string;
+  packets_per_sec?: number;
+  bytes_per_sec?: number;
 }
 
 interface RealtimeDetectionPanelProps {

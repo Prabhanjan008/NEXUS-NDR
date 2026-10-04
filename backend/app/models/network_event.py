@@ -29,3 +29,4 @@ class NetworkEvent(Base):
     # Relationships
     device = relationship("Device", back_populates="events")
     anomaly = relationship("Anomaly", back_populates="event", uselist=False)
+    alert = relationship("Alert", back_populates="event", uselist=False)

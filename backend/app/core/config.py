@@ -1,6 +1,10 @@
 from typing import List
+from pathlib import Path
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from pydantic import Field
+
+_PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent.parent
+_DEFAULT_DB_FILE = _PROJECT_ROOT / "nexus_ndr.db"
 
 
 class Settings(BaseSettings):
@@ -23,7 +27,7 @@ class Settings(BaseSettings):
 
     # Database
     DATABASE_URL: str = Field(
-        default="sqlite:///./nexus_ndr.db",
+        default=f"sqlite:///{_DEFAULT_DB_FILE.as_posix()}",
         description="Database connection URL (PostgreSQL in production, SQLite for local testing)",
     )
 

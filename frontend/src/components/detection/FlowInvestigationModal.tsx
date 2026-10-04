@@ -188,6 +188,48 @@ export const FlowInvestigationModal: React.FC<FlowInvestigationModalProps> = ({
             </span>
           </div>
 
+          {/* 5B. ALERT SEVERITY & STATUS (When inspecting an Alert) */}
+          {(detection.severity || detection.status || detection.alert_status) && (
+            <div className="border border-[#27272A] bg-zinc-950/70 p-3.5 rounded-sm grid grid-cols-2 gap-3">
+              {detection.severity && (
+                <div>
+                  <span className="text-[10px] text-zinc-500 font-semibold tracking-wider uppercase block mb-1">
+                    ALERT SEVERITY
+                  </span>
+                  <span
+                    className={`inline-block px-2.5 py-0.5 rounded font-bold text-xs tracking-wider border ${
+                      detection.severity === 'CRITICAL'
+                        ? 'bg-red-950/80 border-red-700 text-red-400'
+                        : detection.severity === 'HIGH'
+                        ? 'bg-orange-950/80 border-orange-700 text-orange-400'
+                        : 'bg-amber-950/80 border-amber-700 text-amber-400'
+                    }`}
+                  >
+                    {detection.severity}
+                  </span>
+                </div>
+              )}
+              {(detection.status || detection.alert_status) && (
+                <div>
+                  <span className="text-[10px] text-zinc-500 font-semibold tracking-wider uppercase block mb-1">
+                    ALERT STATUS
+                  </span>
+                  <span
+                    className={`inline-block px-2.5 py-0.5 rounded font-bold text-xs tracking-wider border ${
+                      (detection.status || detection.alert_status) === 'OPEN'
+                        ? 'bg-zinc-900 border-zinc-700 text-zinc-200'
+                        : (detection.status || detection.alert_status) === 'ACKNOWLEDGED'
+                        ? 'bg-blue-950/70 border-blue-800 text-blue-300'
+                        : 'bg-emerald-950/70 border-emerald-800 text-emerald-300'
+                    }`}
+                  >
+                    {detection.status || detection.alert_status}
+                  </span>
+                </div>
+              )}
+            </div>
+          )}
+
           {/* 6. SOURCE */}
           <div className="border border-[#27272A] bg-zinc-950/70 p-3.5 rounded-sm flex items-center justify-between">
             <span className="text-[10px] text-zinc-500 font-semibold tracking-wider uppercase">

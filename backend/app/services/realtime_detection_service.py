@@ -27,8 +27,10 @@ from sqlalchemy.orm import Session
 from app.core.database import SessionLocal
 from app.models.network_event import NetworkEvent
 from app.models.anomaly import Anomaly
+from app.models.alert import Alert
 from app.models.calibration import CalibrationConfig, CalibrationResult
 from app.models.model_config import ModelConfig
+from app.services.alert_service import calculate_severity
 from app.services.ml_feature_service import (
     ml_feature_service,
     MLFeaturePipeline,
@@ -39,12 +41,18 @@ from app.services.ml_feature_service import (
 logger = logging.getLogger("nexus.realtime_detection")
 
 
+from pathlib import Path
+
+_PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent.parent
+_DEFAULT_ARTIFACTS_DIR = str(_PROJECT_ROOT / "models" / "artifacts")
+
+
 @dataclass
 class RealtimeDetectionConfig:
     """Configuration for real-time model and calibration loading."""
     model_version: str = "iso_forest_v1"
     calibration_version: str = "calibration_v1"
-    artifacts_dir: str = "models/artifacts"
+    artifacts_dir: str = _DEFAULT_ARTIFACTS_DIR
 
 
 class RealtimeDetectionService:
@@ -392,6 +400,28 @@ class RealtimeDetectionService:
                     )
                     db.add(anomaly_rec)
 
+                # Phase 11: Real Alert Management - Create persistent Alert for LIVE anomalous event
+                if getattr(event, "source_type", None) == "LIVE":
+                    existing_alert = (
+                        db.query(Alert)
+                        .filter(Alert.event_id == event_id, Alert.model_version == self.model_version)
+                        .first()
+                    )
+                    if not existing_alert:
+                        sev = calculate_severity(anomaly_score, self.threshold_value)
+                        alert_rec = Alert(
+                            id=str(uuid.uuid4()),
+                            event_id=event_id,
+                            anomaly_score=anomaly_score,
+                            threshold=self.threshold_value,
+                            severity=sev,
+                            status="OPEN",
+                            model_version=self.model_version,
+                            calibration_version=self.calibration_version,
+                            created_at=score_timestamp,
+                        )
+                        db.add(alert_rec)
+
             db.commit()
 
             # 9. Update metrics & telemetry
@@ -520,6 +550,17 @@ class RealtimeDetectionService:
             score_timestamp = datetime.utcnow()
             calib_records_to_insert = []
             anomalies_to_insert = []
+            alerts_to_insert = []
+
+            # Duplicate protection for alerts
+            existing_alert_event_ids = set(
+                row[0] for row in db.query(Alert.event_id)
+                .filter(
+                    Alert.event_id.in_(valid_eids),
+                    Alert.model_version == self.model_version,
+                )
+                .all()
+            )
 
             events_map = {str(e.id): e for e in events_to_score}
 
@@ -581,6 +622,23 @@ class RealtimeDetectionService:
                     )
                     anomalies_to_insert.append(anomaly_rec)
 
+                    # Phase 11: Real Alert Management - batch alert persistence
+                    if ev.source_type == "LIVE" and eid not in existing_alert_event_ids:
+                        sev = calculate_severity(score, self.threshold_value)
+                        alert_rec = Alert(
+                            id=str(uuid.uuid4()),
+                            event_id=eid,
+                            anomaly_score=score,
+                            threshold=self.threshold_value,
+                            severity=sev,
+                            status="OPEN",
+                            model_version=self.model_version,
+                            calibration_version=self.calibration_version,
+                            created_at=score_timestamp,
+                        )
+                        alerts_to_insert.append(alert_rec)
+                        existing_alert_event_ids.add(eid)
+
                 res = {
                     "event_id": eid,
                     "model_version": self.model_version,
@@ -615,6 +673,8 @@ class RealtimeDetectionService:
                 db.bulk_save_objects(calib_records_to_insert)
             if anomalies_to_insert:
                 db.bulk_save_objects(anomalies_to_insert)
+            if alerts_to_insert:
+                db.bulk_save_objects(alerts_to_insert)
             db.commit()
 
             # Update telemetry

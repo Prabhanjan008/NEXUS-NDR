@@ -82,6 +82,45 @@ interface NetworkEvent {
   source_type?: string;
 }
 
+export interface AlertItem {
+  id: string;
+  event_id: string;
+  timestamp: string;
+  source_ip: string;
+  source_port: number;
+  destination_ip: string;
+  destination_port: number;
+  protocol: string;
+  traffic_scope: string;
+  packet_count: number;
+  byte_count: number;
+  duration: number;
+  packets_per_sec: number;
+  bytes_per_sec: number;
+  anomaly_score: number;
+  threshold: number;
+  decision: string;
+  source_type: string;
+  severity: 'MEDIUM' | 'HIGH' | 'CRITICAL';
+  status: 'OPEN' | 'ACKNOWLEDGED' | 'RESOLVED';
+  alert_status: 'OPEN' | 'ACKNOWLEDGED' | 'RESOLVED';
+  created_at: string;
+  acknowledged_at: string | null;
+  resolved_at: string | null;
+  model_version: string;
+  calibration_version: string;
+}
+
+export interface AlertSummary {
+  total_open: number;
+  total_acknowledged: number;
+  total_resolved: number;
+  total_alerts: number;
+  medium_count: number;
+  high_count: number;
+  critical_count: number;
+}
+
 function formatBytes(bytes: number): string {
   if (!bytes || bytes === 0) return '0 B';
   const k = 1024;
@@ -91,13 +130,20 @@ function formatBytes(bytes: number): string {
 }
 
 export default function App() {
-  const [activeTab, setActiveTab] = useState<'dashboard' | 'detections' | 'traffic' | 'terminal'>('dashboard');
+  const [activeTab, setActiveTab] = useState<'dashboard' | 'detections' | 'alerts' | 'traffic' | 'terminal'>('dashboard');
   const [stats, setStats] = useState<DashboardStats | null>(null);
   const [analytics, setAnalytics] = useState<TrafficAnalytics | null>(null);
   const [events, setEvents] = useState<NetworkEvent[]>([]);
   const [loading, setLoading] = useState<boolean>(true);
   const [error, setError] = useState<string | null>(null);
   const [lastCheck, setLastCheck] = useState<string>('');
+
+  // Phase 11 Real Alert Management State
+  const [alertsSummary, setAlertsSummary] = useState<AlertSummary | null>(null);
+  const [alertsList, setAlertsList] = useState<AlertItem[]>([]);
+  const [alertStatusFilter, setAlertStatusFilter] = useState<'ALL' | 'OPEN' | 'ACKNOWLEDGED' | 'RESOLVED'>('ALL');
+  const [alertSeverityFilter, setAlertSeverityFilter] = useState<'ALL' | 'MEDIUM' | 'HIGH' | 'CRITICAL'>('ALL');
+  const [alertActionLoading, setAlertActionLoading] = useState<string | null>(null);
 
   // Phase 10 Real-Time Anomaly Detection State
   const [detectionStatus, setDetectionStatus] = useState<DetectionStatus | null>(null);
@@ -221,11 +267,65 @@ export default function App() {
         console.error('Failed to fetch recent anomalies:', anomErr);
       }
 
+      // 8. Fetch Real Persistent Alerts Summary (Phase 11 - read-only)
+      try {
+        const alertSumRes = await fetch('/api/ml/alerts/summary');
+        if (alertSumRes.ok) {
+          const sumData: AlertSummary = await alertSumRes.json();
+          setAlertsSummary(sumData);
+        }
+      } catch (sumErr) {
+        console.error('Failed to fetch alerts summary:', sumErr);
+      }
+
+      // 9. Fetch Real Persistent Alerts List (Phase 11 - read-only)
+      try {
+        const params = new URLSearchParams();
+        params.append('limit', '50');
+        if (alertStatusFilter !== 'ALL') params.append('status', alertStatusFilter);
+        if (alertSeverityFilter !== 'ALL') params.append('severity', alertSeverityFilter);
+        const alertsRes = await fetch(`/api/ml/alerts?${params.toString()}`);
+        if (alertsRes.ok) {
+          const alertData = await alertsRes.json();
+          setAlertsList(alertData.alerts || alertData.items || []);
+        }
+      } catch (alertErr) {
+        console.error('Failed to fetch alerts list:', alertErr);
+      }
+
       setLastCheck(new Date().toLocaleTimeString());
     } catch (err: any) {
       setError(err.message || 'Error fetching telemetry data');
     } finally {
       setLoading(false);
+    }
+  };
+
+  const handleAcknowledgeAlert = async (alertId: string) => {
+    try {
+      setAlertActionLoading(alertId);
+      const res = await fetch(`/api/ml/alerts/${alertId}/acknowledge`, { method: 'POST' });
+      if (res.ok) {
+        await fetchData();
+      }
+    } catch (err: any) {
+      console.error('Error acknowledging alert:', err);
+    } finally {
+      setAlertActionLoading(null);
+    }
+  };
+
+  const handleResolveAlert = async (alertId: string) => {
+    try {
+      setAlertActionLoading(alertId);
+      const res = await fetch(`/api/ml/alerts/${alertId}/resolve`, { method: 'POST' });
+      if (res.ok) {
+        await fetchData();
+      }
+    } catch (err: any) {
+      console.error('Error resolving alert:', err);
+    } finally {
+      setAlertActionLoading(null);
     }
   };
 
@@ -235,7 +335,7 @@ export default function App() {
     const pollInterval = monitorStatus === 'RUNNING' ? 3000 : 10000;
     const interval = setInterval(fetchData, pollInterval);
     return () => clearInterval(interval);
-  }, [monitorStatus, detectionFilter]);
+  }, [monitorStatus, detectionFilter, alertStatusFilter, alertSeverityFilter]);
 
   // Explicit User Action: Start / Stop Live Monitor
   const toggleLiveMonitor = async () => {
@@ -423,6 +523,21 @@ export default function App() {
               {detectionStatus && detectionStatus.anomalous_flows_count > 0 && (
                 <span className="px-1.5 py-0.2 rounded-full text-[10px] bg-red-950 text-red-400 border border-red-800 font-bold">
                   {detectionStatus.anomalous_flows_count}
+                </span>
+              )}
+            </button>
+            <button
+              onClick={() => setActiveTab('alerts')}
+              className={`px-3 py-1 rounded transition-colors flex items-center space-x-1.5 ${
+                activeTab === 'alerts'
+                  ? 'bg-zinc-800 text-white border border-terminal-border font-semibold'
+                  : 'text-zinc-400 hover:text-white'
+              }`}
+            >
+              <span>[ ALERTS ]</span>
+              {alertsSummary && alertsSummary.total_open > 0 && (
+                <span className="px-1.5 py-0.2 rounded-full text-[10px] bg-amber-950 text-amber-400 border border-amber-800 font-bold">
+                  {alertsSummary.total_open}
                 </span>
               )}
             </button>
@@ -621,6 +736,51 @@ export default function App() {
               </div>
             </div>
 
+            {/* REAL PERSISTENT ALERT SUMMARY (Phase 11 Requirement 9) */}
+            <div className="terminal-card p-4 rounded-sm">
+              <div className="flex items-center justify-between border-b border-terminal-border pb-2.5 mb-3">
+                <div className="flex items-center space-x-2">
+                  <AlertTriangle className="w-4 h-4 text-amber-400" />
+                  <span className="text-xs font-semibold text-white tracking-wider uppercase">
+                    ALERT MANAGEMENT SUMMARY
+                  </span>
+                  <span className="text-zinc-600 text-xs">|</span>
+                  <span className="text-xs text-zinc-400">
+                    REAL PERSISTED LIVE DETECTIONS
+                  </span>
+                </div>
+                <button
+                  onClick={() => setActiveTab('alerts')}
+                  className="text-xs text-zinc-400 hover:text-white transition-colors flex items-center space-x-1"
+                >
+                  <span>[VIEW ALL ALERTS]</span>
+                  <ArrowUpRight className="w-3.5 h-3.5" />
+                </button>
+              </div>
+              <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+                <div className="bg-zinc-950/60 border border-zinc-800 p-2.5 rounded">
+                  <span className="text-[10px] text-zinc-500 uppercase block font-medium">OPEN ALERTS</span>
+                  <span className="text-lg font-bold text-white mt-0.5 block">{alertsSummary?.total_open ?? 0}</span>
+                  <span className="text-[10px] text-zinc-500 block">Pending triage</span>
+                </div>
+                <div className="bg-zinc-950/60 border border-zinc-800 p-2.5 rounded">
+                  <span className="text-[10px] text-amber-400/90 uppercase block font-medium">MEDIUM SEVERITY</span>
+                  <span className="text-lg font-bold text-amber-400 mt-0.5 block">{alertsSummary?.medium_count ?? 0}</span>
+                  <span className="text-[10px] text-zinc-500 block">0.6176 &le; Score &lt; 0.65</span>
+                </div>
+                <div className="bg-zinc-950/60 border border-zinc-800 p-2.5 rounded">
+                  <span className="text-[10px] text-orange-400/90 uppercase block font-medium">HIGH SEVERITY</span>
+                  <span className="text-lg font-bold text-orange-400 mt-0.5 block">{alertsSummary?.high_count ?? 0}</span>
+                  <span className="text-[10px] text-zinc-500 block">0.65 &le; Score &lt; 0.70</span>
+                </div>
+                <div className="bg-zinc-950/60 border border-zinc-800 p-2.5 rounded">
+                  <span className="text-[10px] text-red-400/90 uppercase block font-medium">CRITICAL SEVERITY</span>
+                  <span className="text-lg font-bold text-red-400 mt-0.5 block">{alertsSummary?.critical_count ?? 0}</span>
+                  <span className="text-[10px] text-zinc-500 block">Score &ge; 0.70</span>
+                </div>
+              </div>
+            </div>
+
             {/* RECENT ANOMALIES (Clean compact table on Main Dashboard) */}
             <div className="terminal-card p-5 rounded-sm space-y-3">
               <div className="flex items-center justify-between border-b border-terminal-border pb-3">
@@ -714,6 +874,224 @@ export default function App() {
             onRefresh={fetchData}
             loading={loading}
           />
+        )}
+
+        {/* ============================================================
+            TAB 2B: REAL ALERT INVENTORY (PHASE 11)
+            ============================================================ */}
+        {activeTab === 'alerts' && (
+          <div className="space-y-6">
+            {/* Real Alert Management Header & Metrics */}
+            <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
+              <div className="terminal-card p-4">
+                <span className="text-[11px] text-zinc-500 uppercase block font-semibold">TOTAL ALERTS</span>
+                <span className="text-2xl font-bold text-white mt-1 block">
+                  {alertsSummary?.total_alerts ?? 0}
+                </span>
+                <span className="text-[10px] text-zinc-500 block mt-1">Persisted Real LIVE Alerts</span>
+              </div>
+              <div className="terminal-card p-4">
+                <span className="text-[11px] text-zinc-400 uppercase block font-semibold">OPEN ALERTS</span>
+                <span className="text-2xl font-bold text-white mt-1 block">
+                  {alertsSummary?.total_open ?? 0}
+                </span>
+                <span className="text-[10px] text-amber-400/90 block mt-1">Awaiting Analyst Action</span>
+              </div>
+              <div className="terminal-card p-4">
+                <span className="text-[11px] text-zinc-400 uppercase block font-semibold">ACKNOWLEDGED</span>
+                <span className="text-2xl font-bold text-blue-400 mt-1 block">
+                  {alertsSummary?.total_acknowledged ?? 0}
+                </span>
+                <span className="text-[10px] text-zinc-500 block mt-1">Under Investigation</span>
+              </div>
+              <div className="terminal-card p-4">
+                <span className="text-[11px] text-zinc-400 uppercase block font-semibold">RESOLVED</span>
+                <span className="text-2xl font-bold text-emerald-400 mt-1 block">
+                  {alertsSummary?.total_resolved ?? 0}
+                </span>
+                <span className="text-[10px] text-zinc-500 block mt-1">Closed Incidents</span>
+              </div>
+            </div>
+
+            {/* Severity Distribution */}
+            <div className="grid grid-cols-3 gap-3">
+              <div className="terminal-card p-3 border-l-2 border-l-amber-500">
+                <span className="text-[11px] text-amber-400 uppercase block font-semibold">MEDIUM SEVERITY</span>
+                <span className="text-xl font-bold text-white mt-0.5 block">{alertsSummary?.medium_count ?? 0}</span>
+                <span className="text-[10px] text-zinc-500 block">0.6176 &le; score &lt; 0.65</span>
+              </div>
+              <div className="terminal-card p-3 border-l-2 border-l-orange-500">
+                <span className="text-[11px] text-orange-400 uppercase block font-semibold">HIGH SEVERITY</span>
+                <span className="text-xl font-bold text-white mt-0.5 block">{alertsSummary?.high_count ?? 0}</span>
+                <span className="text-[10px] text-zinc-500 block">0.65 &le; score &lt; 0.70</span>
+              </div>
+              <div className="terminal-card p-3 border-l-2 border-l-red-500">
+                <span className="text-[11px] text-red-400 uppercase block font-semibold">CRITICAL SEVERITY</span>
+                <span className="text-xl font-bold text-white mt-0.5 block">{alertsSummary?.critical_count ?? 0}</span>
+                <span className="text-[10px] text-zinc-500 block">score &ge; 0.70</span>
+              </div>
+            </div>
+
+            {/* Alerts Table Card */}
+            <div className="terminal-card p-5 rounded-sm space-y-4">
+              <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 border-b border-terminal-border pb-3">
+                <div className="flex items-center space-x-2">
+                  <Shield className="w-4 h-4 text-amber-400" />
+                  <span className="text-xs font-semibold text-white tracking-wider uppercase">
+                    ACTIVE SOC ALERT INVENTORY
+                  </span>
+                  <span className="text-zinc-600 text-xs">|</span>
+                  <span className="text-xs text-zinc-400">
+                    {alertsList.length} RECORD{alertsList.length === 1 ? '' : 'S'}
+                  </span>
+                </div>
+
+                {/* Filters */}
+                <div className="flex items-center space-x-3 text-xs">
+                  <div className="flex items-center space-x-1.5">
+                    <span className="text-zinc-500">STATUS:</span>
+                    <div className="flex rounded border border-terminal-border bg-zinc-900 overflow-hidden">
+                      {(['ALL', 'OPEN', 'ACKNOWLEDGED', 'RESOLVED'] as const).map((st) => (
+                        <button
+                          key={st}
+                          onClick={() => setAlertStatusFilter(st)}
+                          className={`px-2.5 py-1 text-[11px] transition-colors ${
+                            alertStatusFilter === st
+                              ? 'bg-zinc-800 text-white font-semibold'
+                              : 'text-zinc-400 hover:text-white'
+                          }`}
+                        >
+                          {st}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div className="flex items-center space-x-1.5">
+                    <span className="text-zinc-500">SEVERITY:</span>
+                    <div className="flex rounded border border-terminal-border bg-zinc-900 overflow-hidden">
+                      {(['ALL', 'MEDIUM', 'HIGH', 'CRITICAL'] as const).map((sev) => (
+                        <button
+                          key={sev}
+                          onClick={() => setAlertSeverityFilter(sev)}
+                          className={`px-2.5 py-1 text-[11px] transition-colors ${
+                            alertSeverityFilter === sev
+                              ? 'bg-zinc-800 text-white font-semibold'
+                              : 'text-zinc-400 hover:text-white'
+                          }`}
+                        >
+                          {sev}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              {/* Table */}
+              <div className="overflow-x-auto max-h-[550px] overflow-y-auto">
+                <table className="w-full text-left text-xs">
+                  <thead className="sticky top-0 bg-terminal-surface border-b border-terminal-border">
+                    <tr className="text-zinc-500 text-[11px]">
+                      <th className="py-2.5 px-3">CREATED</th>
+                      <th className="py-2.5 px-3">SOURCE FLOW</th>
+                      <th className="py-2.5 px-3">DESTINATION</th>
+                      <th className="py-2.5 px-3">PROTO</th>
+                      <th className="py-2.5 px-3">SEVERITY</th>
+                      <th className="py-2.5 px-3 text-right">SCORE / THRESH</th>
+                      <th className="py-2.5 px-3 text-center">STATUS</th>
+                      <th className="py-2.5 px-3 text-center">ACTIONS</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-zinc-900">
+                    {alertsList.length > 0 ? (
+                      alertsList.map((alert) => {
+                        const sevColor =
+                          alert.severity === 'CRITICAL'
+                            ? 'bg-red-950/80 border-red-700 text-red-400'
+                            : alert.severity === 'HIGH'
+                            ? 'bg-orange-950/80 border-orange-700 text-orange-400'
+                            : 'bg-amber-950/80 border-amber-700 text-amber-400';
+
+                        const statusColor =
+                          alert.status === 'OPEN'
+                            ? 'bg-zinc-900 border-zinc-700 text-zinc-200'
+                            : alert.status === 'ACKNOWLEDGED'
+                            ? 'bg-blue-950/70 border-blue-800 text-blue-300'
+                            : 'bg-emerald-950/70 border-emerald-800 text-emerald-300';
+
+                        const isActionBusy = alertActionLoading === alert.id;
+
+                        return (
+                          <tr key={alert.id} className="hover:bg-zinc-900/50 transition-colors">
+                            <td className="py-2.5 px-3 text-zinc-400 text-[11px] whitespace-nowrap">
+                              {alert.timestamp ? new Date(alert.timestamp).toLocaleTimeString() : '--:--:--'}
+                            </td>
+                            <td className="py-2.5 px-3 text-white font-medium whitespace-nowrap">
+                              {alert.source_ip}:{alert.source_port}
+                            </td>
+                            <td className="py-2.5 px-3 text-zinc-300 whitespace-nowrap">
+                              {alert.destination_ip}:{alert.destination_port}
+                            </td>
+                            <td className="py-2.5 px-3 text-zinc-300 font-semibold">
+                              {alert.protocol}
+                            </td>
+                            <td className="py-2.5 px-3 whitespace-nowrap">
+                              <span className={`inline-block px-2 py-0.5 rounded text-[10px] font-bold border ${sevColor}`}>
+                                {alert.severity}
+                              </span>
+                            </td>
+                            <td className="py-2.5 px-3 text-right font-bold text-red-400 font-mono whitespace-nowrap">
+                              {alert.anomaly_score.toFixed(4)} <span className="text-zinc-600 text-[10px]">/ {alert.threshold.toFixed(4)}</span>
+                            </td>
+                            <td className="py-2.5 px-3 text-center whitespace-nowrap">
+                              <span className={`inline-block px-2 py-0.5 rounded text-[10px] font-semibold border ${statusColor}`}>
+                                {alert.status}
+                              </span>
+                            </td>
+                            <td className="py-2.5 px-3 text-center whitespace-nowrap">
+                              <div className="flex items-center justify-center space-x-1.5">
+                                {alert.status === 'OPEN' && (
+                                  <button
+                                    onClick={() => handleAcknowledgeAlert(alert.id)}
+                                    disabled={isActionBusy}
+                                    className="px-2 py-0.5 text-[10px] bg-blue-950/60 hover:bg-blue-900 border border-blue-800 text-blue-300 rounded font-medium transition-colors disabled:opacity-50"
+                                  >
+                                    ACK
+                                  </button>
+                                )}
+                                {(alert.status === 'OPEN' || alert.status === 'ACKNOWLEDGED') && (
+                                  <button
+                                    onClick={() => handleResolveAlert(alert.id)}
+                                    disabled={isActionBusy}
+                                    className="px-2 py-0.5 text-[10px] bg-emerald-950/60 hover:bg-emerald-900 border border-emerald-800 text-emerald-300 rounded font-medium transition-colors disabled:opacity-50"
+                                  >
+                                    RESOLVE
+                                  </button>
+                                )}
+                                <button
+                                  onClick={() => setSelectedDetection(alert as any)}
+                                  className="px-2 py-0.5 text-[10px] border border-zinc-700 bg-zinc-900 hover:bg-zinc-800 text-zinc-200 rounded transition-colors"
+                                >
+                                  INSPECT
+                                </button>
+                              </div>
+                            </td>
+                          </tr>
+                        );
+                      })
+                    ) : (
+                      <tr>
+                        <td colSpan={8} className="py-12 text-center text-zinc-500">
+                          NO ALERTS FOUND MATCHING CRITERIA
+                        </td>
+                      </tr>
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </div>
         )}
 
         {/* ============================================================

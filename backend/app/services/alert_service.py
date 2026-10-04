@@ -1,0 +1,445 @@
+import uuid
+import logging
+from datetime import datetime
+from typing import Optional, Dict, Any, List
+from sqlalchemy.orm import Session
+from sqlalchemy.exc import IntegrityError
+from fastapi import HTTPException, status
+
+from app.core.database import SessionLocal
+from app.models.alert import Alert
+from app.models.network_event import NetworkEvent
+
+logger = logging.getLogger(__name__)
+
+# Valid state transitions for SOC Alert Lifecycle
+VALID_STATUS_TRANSITIONS = {
+    "OPEN": ["ACKNOWLEDGED", "RESOLVED"],
+    "ACKNOWLEDGED": ["RESOLVED"],
+    "RESOLVED": [],  # Terminal state
+}
+
+
+def calculate_severity(anomaly_score: float, threshold: float = 0.6176) -> str:
+    """
+    Derives SOC severity level from raw continuous anomaly score:
+    - MEDIUM:   0.6176 <= score < 0.65
+    - HIGH:     0.65 <= score < 0.70
+    - CRITICAL: score >= 0.70
+
+    Note: These are SOC severity classifications indicating statistical deviation.
+    They do not make speculative claims regarding specific malicious intent.
+    """
+    if anomaly_score >= 0.70:
+        return "CRITICAL"
+    elif anomaly_score >= 0.65:
+        return "HIGH"
+    elif anomaly_score >= threshold:
+        return "MEDIUM"
+    return "LOW"
+
+
+class AlertService:
+    """
+    Service managing real-time persistent Alert generation, lifecycle transitions,
+    and querying for NEXUS-NDR (Phase 11).
+    """
+
+    def create_alert_for_event(
+        self,
+        event: NetworkEvent,
+        anomaly_score: float,
+        threshold: float = 0.6176,
+        model_version: str = "iso_forest_v1",
+        calibration_version: str = "calibration_v1",
+        db: Optional[Session] = None,
+    ) -> Optional[Alert]:
+        """
+        Creates a persistent Alert for an authentic LIVE network flow scored as ANOMALOUS.
+        
+        Strict Guardrails:
+        1. source_type must strictly be 'LIVE' (TEST records are rejected).
+        2. anomaly_score must be >= calibrated threshold.
+        3. Idempotent uniqueness: prevents duplicate alerts for the same event and model.
+        """
+        # Guard 1: LIVE records only
+        if not event or event.source_type != "LIVE":
+            logger.debug(f"[ALERT] Rejected event {getattr(event, 'id', None)}: source_type != 'LIVE'")
+            return None
+
+        # Guard 2: Must meet or exceed anomaly threshold
+        if anomaly_score < threshold:
+            logger.debug(f"[ALERT] Rejected event {event.id}: score {anomaly_score} < threshold {threshold}")
+            return None
+
+        owns_session = False
+        if db is None:
+            db = SessionLocal()
+            owns_session = True
+
+        try:
+            # Guard 3: Duplicate protection check (Uniqueness mechanism)
+            existing_alert = (
+                db.query(Alert)
+                .filter(Alert.event_id == str(event.id), Alert.model_version == model_version)
+                .first()
+            )
+            if existing_alert:
+                logger.debug(f"[ALERT] Duplicate alert prevented for event_id: {event.id}")
+                return existing_alert
+
+            # Calculate severity strictly per Phase 11 specifications
+            severity = calculate_severity(anomaly_score, threshold)
+            now = datetime.utcnow()
+
+            alert = Alert(
+                id=str(uuid.uuid4()),
+                event_id=str(event.id),
+                anomaly_score=float(round(anomaly_score, 4)),
+                threshold=float(round(threshold, 4)),
+                severity=severity,
+                status="OPEN",
+                model_version=model_version,
+                calibration_version=calibration_version,
+                created_at=now,
+                acknowledged_at=None,
+                resolved_at=None,
+            )
+
+            db.add(alert)
+            db.commit()
+            db.refresh(alert)
+            logger.info(
+                f"[ALERT CREATED] ID: {alert.id} | Event: {alert.event_id} | Severity: {severity} | "
+                f"Score: {alert.anomaly_score:.4f} (Threshold: {alert.threshold:.4f}) | Source: LIVE"
+            )
+            return alert
+
+        except IntegrityError:
+            db.rollback()
+            logger.debug(f"[ALERT] Concurrent duplicate insert caught for event {event.id}")
+            return (
+                db.query(Alert)
+                .filter(Alert.event_id == str(event.id), Alert.model_version == model_version)
+                .first()
+            )
+        except Exception as e:
+            db.rollback()
+            logger.error(f"[ALERT] Error creating alert for event {event.id}: {e}")
+            raise
+        finally:
+            if owns_session:
+                db.close()
+
+    def acknowledge_alert(self, alert_id: str, db: Optional[Session] = None) -> Alert:
+        """
+        Transitions an alert from OPEN to ACKNOWLEDGED.
+        Records acknowledged_at timestamp.
+        """
+        owns_session = False
+        if db is None:
+            db = SessionLocal()
+            owns_session = True
+
+        try:
+            alert = db.query(Alert).filter(Alert.id == alert_id).first()
+            if not alert:
+                raise HTTPException(
+                    status_code=status.HTTP_404_NOT_FOUND,
+                    detail=f"Alert with id '{alert_id}' not found.",
+                )
+
+            if "ACKNOWLEDGED" not in VALID_STATUS_TRANSITIONS.get(alert.status, []):
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail=f"Invalid status transition: cannot acknowledge alert with status '{alert.status}'.",
+                )
+
+            alert.status = "ACKNOWLEDGED"
+            alert.acknowledged_at = datetime.utcnow()
+            db.commit()
+            db.refresh(alert)
+            logger.info(f"[ALERT ACKNOWLEDGED] ID: {alert.id} at {alert.acknowledged_at}")
+            return alert
+        finally:
+            if owns_session:
+                db.close()
+
+    def resolve_alert(self, alert_id: str, db: Optional[Session] = None) -> Alert:
+        """
+        Transitions an alert from OPEN or ACKNOWLEDGED to RESOLVED.
+        Records resolved_at timestamp.
+        """
+        owns_session = False
+        if db is None:
+            db = SessionLocal()
+            owns_session = True
+
+        try:
+            alert = db.query(Alert).filter(Alert.id == alert_id).first()
+            if not alert:
+                raise HTTPException(
+                    status_code=status.HTTP_404_NOT_FOUND,
+                    detail=f"Alert with id '{alert_id}' not found.",
+                )
+
+            if "RESOLVED" not in VALID_STATUS_TRANSITIONS.get(alert.status, []):
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail=f"Invalid status transition: cannot resolve alert with status '{alert.status}'.",
+                )
+
+            alert.status = "RESOLVED"
+            alert.resolved_at = datetime.utcnow()
+            db.commit()
+            db.refresh(alert)
+            logger.info(f"[ALERT RESOLVED] ID: {alert.id} at {alert.resolved_at}")
+            return alert
+        finally:
+            if owns_session:
+                db.close()
+
+    def get_alerts(
+        self,
+        limit: int = 50,
+        offset: int = 0,
+        status_filter: Optional[str] = None,
+        severity_filter: Optional[str] = None,
+        db: Optional[Session] = None,
+    ) -> Dict[str, Any]:
+        """
+        Returns paginated persistent alerts joined with linked authentic LIVE network events.
+        """
+        owns_session = False
+        if db is None:
+            db = SessionLocal()
+            owns_session = True
+
+        try:
+            query = (
+                db.query(Alert, NetworkEvent)
+                .join(NetworkEvent, Alert.event_id == NetworkEvent.id)
+                .filter(NetworkEvent.source_type == "LIVE")
+            )
+
+            if status_filter:
+                query = query.filter(Alert.status == status_filter.upper())
+            if severity_filter:
+                query = query.filter(Alert.severity == severity_filter.upper())
+
+            total_count = query.count()
+            rows = (
+                query.order_by(Alert.created_at.desc())
+                .offset(offset)
+                .limit(limit)
+                .all()
+            )
+
+            items = []
+            for alert, event in rows:
+                items.append({
+                    "id": alert.id,
+                    "event_id": alert.event_id,
+                    "timestamp": event.timestamp.isoformat() if event.timestamp else alert.created_at.isoformat(),
+                    "source_ip": event.source_ip,
+                    "source_port": event.source_port,
+                    "destination_ip": event.destination_ip,
+                    "destination_port": event.destination_port,
+                    "protocol": event.protocol,
+                    "traffic_scope": event.traffic_scope,
+                    "packet_count": event.packet_count,
+                    "byte_count": event.byte_count,
+                    "duration": event.duration,
+                    "packets_per_sec": event.packets_per_sec,
+                    "bytes_per_sec": event.bytes_per_sec,
+                    "anomaly_score": alert.anomaly_score,
+                    "threshold": alert.threshold,
+                    "decision": "ANOMALOUS",
+                    "source_type": event.source_type,
+                    "severity": alert.severity,
+                    "status": alert.status,
+                    "alert_status": alert.status,
+                    "created_at": alert.created_at.isoformat(),
+                    "acknowledged_at": alert.acknowledged_at.isoformat() if alert.acknowledged_at else None,
+                    "resolved_at": alert.resolved_at.isoformat() if alert.resolved_at else None,
+                    "model_version": alert.model_version,
+                    "calibration_version": alert.calibration_version,
+                })
+
+            return {
+                "total": total_count,
+                "limit": limit,
+                "offset": offset,
+                "status_filter": status_filter,
+                "severity_filter": severity_filter,
+                "alerts": items,
+                "items": items,
+            }
+        finally:
+            if owns_session:
+                db.close()
+
+    def get_alert_details(self, alert_id: str, db: Optional[Session] = None) -> Optional[Dict[str, Any]]:
+        """
+        Returns full alert details and linked real network flow telemetry.
+        """
+        owns_session = False
+        if db is None:
+            db = SessionLocal()
+            owns_session = True
+
+        try:
+            row = (
+                db.query(Alert, NetworkEvent)
+                .join(NetworkEvent, Alert.event_id == NetworkEvent.id)
+                .filter(Alert.id == alert_id)
+                .first()
+            )
+            if not row:
+                return None
+
+            alert, event = row
+            return {
+                "id": alert.id,
+                "event_id": alert.event_id,
+                "timestamp": event.timestamp.isoformat() if event.timestamp else alert.created_at.isoformat(),
+                "source_ip": event.source_ip,
+                "source_port": event.source_port,
+                "destination_ip": event.destination_ip,
+                "destination_port": event.destination_port,
+                "protocol": event.protocol,
+                "traffic_scope": event.traffic_scope,
+                "packet_count": event.packet_count,
+                "byte_count": event.byte_count,
+                "duration": event.duration,
+                "packets_per_sec": event.packets_per_sec,
+                "bytes_per_sec": event.bytes_per_sec,
+                "anomaly_score": alert.anomaly_score,
+                "threshold": alert.threshold,
+                "decision": "ANOMALOUS",
+                "source_type": event.source_type,
+                "severity": alert.severity,
+                "status": alert.status,
+                "alert_status": alert.status,
+                "created_at": alert.created_at.isoformat(),
+                "acknowledged_at": alert.acknowledged_at.isoformat() if alert.acknowledged_at else None,
+                "resolved_at": alert.resolved_at.isoformat() if alert.resolved_at else None,
+                "model_version": alert.model_version,
+                "calibration_version": alert.calibration_version,
+            }
+        finally:
+            if owns_session:
+                db.close()
+
+    def get_alerts_summary(self, db: Optional[Session] = None) -> Dict[str, Any]:
+        """
+        Returns aggregated SOC alert metrics directly from the database.
+        """
+        owns_session = False
+        if db is None:
+            db = SessionLocal()
+            owns_session = True
+
+        try:
+            open_count = db.query(Alert).filter(Alert.status == "OPEN").count()
+            ack_count = db.query(Alert).filter(Alert.status == "ACKNOWLEDGED").count()
+            res_count = db.query(Alert).filter(Alert.status == "RESOLVED").count()
+
+            med_count = db.query(Alert).filter(Alert.severity == "MEDIUM").count()
+            high_count = db.query(Alert).filter(Alert.severity == "HIGH").count()
+            crit_count = db.query(Alert).filter(Alert.severity == "CRITICAL").count()
+
+            return {
+                "total_open": open_count,
+                "total_acknowledged": ack_count,
+                "total_resolved": res_count,
+                "total_alerts": open_count + ack_count + res_count,
+                "medium_count": med_count,
+                "high_count": high_count,
+                "critical_count": crit_count,
+            }
+        finally:
+            if owns_session:
+                db.close()
+
+    def sync_unalerted_live_anomalies(
+        self,
+        threshold: float = 0.6176,
+        model_version: str = "iso_forest_v1",
+        calibration_version: str = "calibration_v1",
+        limit: int = 500,
+        db: Optional[Session] = None,
+    ) -> int:
+        """
+        Idempotent bootstrap: Creates Alert records for existing real LIVE flow detections
+        that scored >= threshold and do not yet have an Alert record.
+        """
+        from app.models.calibration import CalibrationResult
+
+        owns_session = False
+        if db is None:
+            db = SessionLocal()
+            owns_session = True
+
+        try:
+            # Query existing LIVE calibration results marked ANOMALOUS that have no Alert
+            unalerted_rows = (
+                db.query(CalibrationResult, NetworkEvent)
+                .join(NetworkEvent, CalibrationResult.event_id == NetworkEvent.id)
+                .outerjoin(
+                    Alert,
+                    (CalibrationResult.event_id == Alert.event_id)
+                    & (CalibrationResult.model_version == Alert.model_version),
+                )
+                .filter(
+                    NetworkEvent.source_type == "LIVE",
+                    CalibrationResult.calibrated_status == "ANOMALOUS",
+                    CalibrationResult.anomaly_score >= threshold,
+                    CalibrationResult.model_version == model_version,
+                    Alert.id.is_(None),
+                )
+                .limit(limit)
+                .all()
+            )
+
+            created_count = 0
+            seen_keys = set()
+            for calib, event in unalerted_rows:
+                key = (str(event.id), calib.model_version)
+                if key in seen_keys:
+                    continue
+                seen_keys.add(key)
+
+                sev = calculate_severity(calib.anomaly_score, threshold)
+                alert = Alert(
+                    id=str(uuid.uuid4()),
+                    event_id=str(event.id),
+                    anomaly_score=float(round(calib.anomaly_score, 4)),
+                    threshold=float(round(calib.threshold_used, 4)),
+                    severity=sev,
+                    status="OPEN",
+                    model_version=calib.model_version,
+                    calibration_version=calib.calibration_version,
+                    created_at=calib.created_at,
+                    acknowledged_at=None,
+                    resolved_at=None,
+                )
+                db.add(alert)
+                created_count += 1
+
+            if created_count > 0:
+                db.commit()
+                logger.info(f"[ALERT SYNC] Synced {created_count} existing real LIVE anomalies into alerts.")
+
+            return created_count
+        except Exception as e:
+            db.rollback()
+            logger.error(f"[ALERT SYNC] Error syncing unalerted anomalies: {e}")
+            return 0
+        finally:
+            if owns_session:
+                db.close()
+
+
+# Singleton instance
+alert_service = AlertService()
