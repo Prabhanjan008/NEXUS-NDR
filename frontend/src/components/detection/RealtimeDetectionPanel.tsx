@@ -6,7 +6,6 @@ import {
   RefreshCw,
   ChevronDown,
   ChevronRight,
-  ArrowRight,
 } from 'lucide-react';
 import { FlowInvestigationModal } from './FlowInvestigationModal';
 
@@ -82,15 +81,15 @@ export const RealtimeDetectionPanel: React.FC<RealtimeDetectionPanelProps> = ({
   const dynamicThreshold = status?.threshold_used !== undefined && status?.threshold_used !== null ? status.threshold_used : 0.6176;
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-5 font-mono">
       {/* Backend API Error Banner if unreachable */}
       {error && (
-        <div className="terminal-card border-red-900/60 bg-red-950/20 p-4 rounded-sm flex items-center space-x-3 text-xs font-mono text-red-400">
+        <div className="terminal-card border-red-900/60 bg-red-950/20 p-4 rounded-sm flex items-center space-x-3 text-xs text-red-400">
           <AlertCircle className="w-5 h-5 text-red-400 shrink-0" />
           <div className="flex-1">
             <span className="font-bold text-red-300">BACKEND CONNECTION ERROR:</span> {error}
             <div className="text-[11px] text-zinc-500 mt-0.5">
-              Verify the FastAPI backend is running on port 8000 and accessible via /api/ml/detection.
+              Verify the FastAPI backend is running on port 8000.
             </div>
           </div>
           <button
@@ -102,99 +101,84 @@ export const RealtimeDetectionPanel: React.FC<RealtimeDetectionPanelProps> = ({
         </div>
       )}
 
-      {/* Top Section: Clean Overview */}
+      {/* Top Section: Model Parameters & Live Monitor Status */}
       <div className="terminal-card p-5 rounded-sm space-y-4">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-terminal-border pb-3">
+        <div className="flex items-center justify-between border-b border-[#27272A] pb-3">
           <div className="flex items-center space-x-2">
             <Shield className="w-4 h-4 text-emerald-400" />
-            <h2 className="font-mono text-sm font-bold tracking-wider text-white">
+            <h2 className="text-sm font-bold tracking-wider text-white">
               REAL-TIME DETECTION
             </h2>
           </div>
 
-          <div className="flex items-center space-x-3 text-xs font-mono">
+          <div className="flex items-center space-x-3 text-xs">
             <span className="text-zinc-500">
-              {isMonitorRunning ? (
-                <span className="text-emerald-400 font-semibold flex items-center space-x-1.5">
-                  <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
-                  <span>SYNC: 2.5s</span>
-                </span>
-              ) : (
-                <span>SYNC: 8s</span>
-              )}
+              STATUS: <span className={status?.is_ready ? 'text-emerald-400 font-bold' : 'text-zinc-400'}>
+                {status?.is_ready ? 'READY' : 'OFFLINE'}
+              </span>
             </span>
             <button
               onClick={onRefresh}
               disabled={loading}
-              className="p-1.5 hover:bg-zinc-800 border border-terminal-border rounded text-zinc-400 hover:text-white transition-colors"
-              title="Refresh Detections"
+              className="p-1.5 hover:bg-zinc-800 border border-[#27272A] rounded text-zinc-400 hover:text-white transition-colors"
+              title="Refresh"
             >
               <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
             </button>
           </div>
         </div>
 
-        {/* 3 Top Summary Cards: MODEL, THRESHOLD, STATUS */}
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-          <div className="bg-zinc-950/70 p-3 rounded-sm border border-zinc-800 font-mono">
-            <span className="text-[10px] text-zinc-500 font-semibold uppercase block">
-              MODEL
-            </span>
-            <span className="text-base font-bold text-white mt-0.5 block">
+        {/* 4 Cards: Model, Calibration, Threshold, Live Monitor */}
+        <div className="grid grid-cols-2 md:grid-cols-4 gap-3 text-xs">
+          <div className="bg-zinc-950/70 p-3 rounded-sm border border-[#27272A]">
+            <span className="text-[10px] text-zinc-500 uppercase block">MODEL</span>
+            <span className="text-sm font-bold text-white mt-1 block">
               {status?.model_version || 'iso_forest_v1'}
             </span>
-            <span className="text-[10px] text-zinc-500 block">
-              Isolation Forest (LIVE Only)
+          </div>
+
+          <div className="bg-zinc-950/70 p-3 rounded-sm border border-[#27272A]">
+            <span className="text-[10px] text-zinc-500 uppercase block">CALIBRATION</span>
+            <span className="text-sm font-bold text-white mt-1 block">
+              {status?.calibration_version || 'calibration_v1'}
             </span>
           </div>
 
-          <div className="bg-zinc-950/70 p-3 rounded-sm border border-zinc-800 font-mono">
-            <span className="text-[10px] text-zinc-500 font-semibold uppercase block">
-              THRESHOLD
-            </span>
-            <span className="text-base font-bold text-amber-400 mt-0.5 block">
+          <div className="bg-zinc-950/70 p-3 rounded-sm border border-[#27272A]">
+            <span className="text-[10px] text-zinc-500 uppercase block">THRESHOLD</span>
+            <span className="text-sm font-bold text-amber-400 mt-1 block">
               {dynamicThreshold.toFixed(4)}
             </span>
-            <span className="text-[10px] text-zinc-500 block">
-              Empirical Calibration ({status?.calibration_version || 'calibration_v1'})
-            </span>
           </div>
 
-          <div className="bg-zinc-950/70 p-3 rounded-sm border border-zinc-800 font-mono">
-            <span className="text-[10px] text-zinc-500 font-semibold uppercase block">
-              STATUS
-            </span>
-            <span className="text-base font-bold text-emerald-400 mt-0.5 flex items-center space-x-1.5">
-              <span className="w-2 h-2 rounded-full bg-emerald-400" />
-              <span>{status?.is_ready ? 'READY' : 'INITIALIZING'}</span>
-            </span>
-            <span className="text-[10px] text-zinc-500 block">
-              Online Inference Active
+          <div className="bg-zinc-950/70 p-3 rounded-sm border border-[#27272A]">
+            <span className="text-[10px] text-zinc-500 uppercase block">LIVE MONITOR</span>
+            <span className={`text-sm font-bold mt-1 block ${isMonitorRunning ? 'text-emerald-400' : 'text-zinc-400'}`}>
+              {isMonitorRunning ? 'RUNNING' : 'STOPPED'}
             </span>
           </div>
         </div>
 
-        {/* Secondary Counters */}
-        <div className="grid grid-cols-3 gap-3 pt-1 font-mono">
-          <div className="bg-zinc-950/40 p-2.5 rounded border border-zinc-800/80">
-            <span className="text-[10px] text-zinc-500 block">TOTAL SCORED</span>
-            <span className="text-lg font-bold text-white">
-              {status?.total_flows_scored?.toLocaleString() ?? 0}
+        {/* Scored Counters */}
+        <div className="grid grid-cols-3 gap-3 pt-1 text-xs">
+          <div className="bg-zinc-950/40 p-3 rounded border border-zinc-800">
+            <span className="text-[10px] text-zinc-500 uppercase block">TOTAL SCORED FLOWS</span>
+            <span className="text-xl font-bold text-white mt-0.5 block">
+              {(status?.total_flows_scored ?? 0).toLocaleString()}
             </span>
           </div>
-          <div className="bg-zinc-950/40 p-2.5 rounded border border-zinc-800/80">
-            <span className="text-[10px] text-zinc-500 block">NORMAL FLOWS</span>
-            <span className="text-lg font-bold text-emerald-400">
-              {status?.normal_flows_count?.toLocaleString() ?? 0}
+
+          <div className="bg-zinc-950/40 p-3 rounded border border-zinc-800">
+            <span className="text-[10px] text-zinc-500 uppercase block">NORMAL FLOWS</span>
+            <span className="text-xl font-bold text-emerald-400 mt-0.5 block">
+              {(status?.normal_flows_count ?? 0).toLocaleString()}
             </span>
           </div>
-          <div className="bg-zinc-950/40 p-2.5 rounded border border-zinc-800/80">
-            <span className="text-[10px] text-zinc-500 block">ANOMALOUS FLOWS</span>
-            <span className="text-lg font-bold text-red-400 flex items-center space-x-1.5">
-              <span>{status?.anomalous_flows_count?.toLocaleString() ?? 0}</span>
-              {(status?.anomalous_flows_count ?? 0) > 0 && (
-                <span className="w-1.5 h-1.5 rounded-full bg-red-400 animate-pulse" />
-              )}
+
+          <div className="bg-zinc-950/40 p-3 rounded border border-zinc-800">
+            <span className="text-[10px] text-zinc-500 uppercase block">ANOMALOUS FLOWS</span>
+            <span className="text-xl font-bold text-red-400 mt-0.5 block">
+              {(status?.anomalous_flows_count ?? 0).toLocaleString()}
             </span>
           </div>
         </div>
@@ -202,10 +186,10 @@ export const RealtimeDetectionPanel: React.FC<RealtimeDetectionPanelProps> = ({
 
       {/* Detections Stream & Filterable Table */}
       <div className="terminal-card p-5 rounded-sm space-y-4">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-terminal-border pb-3">
-          <div className="flex items-center space-x-2 font-mono text-xs">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-[#27272A] pb-3">
+          <div className="flex items-center space-x-2 text-xs">
             <Activity className="w-4 h-4 text-zinc-400" />
-            <span className="font-semibold text-white tracking-wider">
+            <span className="font-semibold text-white tracking-wider uppercase">
               FLOW DETECTIONS STREAM
             </span>
             <span className="text-zinc-600">|</span>
@@ -214,18 +198,8 @@ export const RealtimeDetectionPanel: React.FC<RealtimeDetectionPanelProps> = ({
             </span>
           </div>
 
-          {/* Filter Bar: [ ALL ] [ ANOMALOUS ] [ NORMAL ] */}
-          <div className="flex items-center space-x-1.5 text-xs font-mono">
-            <button
-              onClick={() => onFilterChange('ANOMALOUS')}
-              className={`px-3 py-1 rounded text-xs transition-colors border font-semibold ${
-                filter === 'ANOMALOUS'
-                  ? 'bg-red-950/70 text-red-300 border-red-600'
-                  : 'bg-zinc-950 text-zinc-400 border-zinc-800 hover:text-red-400'
-              }`}
-            >
-              ANOMALOUS
-            </button>
+          {/* Filters: [ALL] [ANOMALOUS] [NORMAL] */}
+          <div className="flex items-center space-x-1.5 text-xs">
             <button
               onClick={() => onFilterChange('ALL')}
               className={`px-3 py-1 rounded text-xs transition-colors border ${
@@ -235,6 +209,16 @@ export const RealtimeDetectionPanel: React.FC<RealtimeDetectionPanelProps> = ({
               }`}
             >
               ALL
+            </button>
+            <button
+              onClick={() => onFilterChange('ANOMALOUS')}
+              className={`px-3 py-1 rounded text-xs transition-colors border font-semibold ${
+                filter === 'ANOMALOUS'
+                  ? 'bg-red-950/70 text-red-300 border-red-600'
+                  : 'bg-zinc-950 text-zinc-400 border-zinc-800 hover:text-red-400'
+              }`}
+            >
+              ANOMALOUS
             </button>
             <button
               onClick={() => onFilterChange('NORMAL')}
@@ -249,13 +233,14 @@ export const RealtimeDetectionPanel: React.FC<RealtimeDetectionPanelProps> = ({
           </div>
         </div>
 
-        {/* Clean Detections Table */}
+        {/* Clean Detections Table: TIME | SOURCE | DESTINATION | PROTOCOL | SCORE | THRESHOLD | DECISION | ACTION */}
         <div className="overflow-x-auto max-h-[500px] overflow-y-auto">
-          <table className="w-full text-left font-mono text-xs">
-            <thead className="sticky top-0 bg-terminal-surface border-b border-terminal-border z-10">
+          <table className="w-full text-left text-xs">
+            <thead className="sticky top-0 bg-terminal-surface border-b border-[#27272A] z-10">
               <tr className="text-zinc-500 text-[11px]">
                 <th className="py-2.5 px-3">TIME</th>
-                <th className="py-2.5 px-3">FLOW (SOURCE → DESTINATION)</th>
+                <th className="py-2.5 px-3">SOURCE</th>
+                <th className="py-2.5 px-3">DESTINATION</th>
                 <th className="py-2.5 px-2 text-center">PROTOCOL</th>
                 <th className="py-2.5 px-3 text-right">SCORE</th>
                 <th className="py-2.5 px-3 text-right">THRESHOLD</th>
@@ -271,49 +256,35 @@ export const RealtimeDetectionPanel: React.FC<RealtimeDetectionPanelProps> = ({
                   return (
                     <tr
                       key={item.id}
-                      onClick={() => onSelectDetection(item)}
-                      className={`cursor-pointer transition-colors ${
-                        isAnomalous
-                          ? 'bg-red-950/20 hover:bg-red-950/40 border-l-2 border-red-500'
-                          : 'hover:bg-zinc-900/50'
+                      className={`hover:bg-zinc-900/50 transition-colors ${
+                        isAnomalous ? 'bg-red-950/10' : ''
                       }`}
                     >
                       <td className="py-2 px-3 text-zinc-400 text-[11px] whitespace-nowrap">
                         {item.timestamp ? new Date(item.timestamp).toLocaleTimeString() : '--:--:--'}
                       </td>
-                      <td className="py-2 px-3 text-zinc-200 font-medium whitespace-nowrap">
-                        <span className="text-white">
-                          {item.source_ip}:{item.source_port}
-                        </span>
-                        <span className="text-zinc-500 mx-2">→</span>
-                        <span className="text-zinc-300">
-                          {item.destination_ip}:{item.destination_port}
-                        </span>
+                      <td className="py-2 px-3 text-white font-medium whitespace-nowrap">
+                        {item.source_ip}:{item.source_port}
+                      </td>
+                      <td className="py-2 px-3 text-zinc-300 whitespace-nowrap">
+                        {item.destination_ip}:{item.destination_port}
                       </td>
                       <td className="py-2 px-2 text-center">
-                        <span className="text-white font-semibold px-2 py-0.5 rounded text-[10px] bg-zinc-900 border border-zinc-800">
+                        <span className="text-white px-2 py-0.5 rounded text-[10px] bg-zinc-900 border border-zinc-800">
                           {item.protocol}
                         </span>
                       </td>
-                      <td className="py-2 px-3 text-right font-bold">
-                        <span
-                          className={
-                            isAnomalous
-                              ? 'text-red-400 font-mono font-bold'
-                              : 'text-zinc-300 font-mono'
-                          }
-                        >
-                          {item.anomaly_score.toFixed(4)}
-                        </span>
+                      <td className={`py-2 px-3 text-right font-bold ${isAnomalous ? 'text-red-400' : 'text-zinc-300'}`}>
+                        {item.anomaly_score.toFixed(4)}
                       </td>
-                      <td className="py-2 px-3 text-right text-zinc-500 font-mono">
+                      <td className="py-2 px-3 text-right text-zinc-500">
                         {item.threshold.toFixed(4)}
                       </td>
                       <td className="py-2 px-3 text-center whitespace-nowrap">
                         <span
                           className={`inline-block px-2.5 py-0.5 rounded text-[10px] font-bold tracking-wider border ${
                             isAnomalous
-                              ? 'bg-red-950/70 border-red-600/80 text-red-300'
+                              ? 'bg-red-950/70 border-red-600 text-red-300'
                               : 'bg-zinc-900/80 border-zinc-800 text-zinc-400'
                           }`}
                         >
@@ -322,11 +293,8 @@ export const RealtimeDetectionPanel: React.FC<RealtimeDetectionPanelProps> = ({
                       </td>
                       <td className="py-2 px-3 text-center">
                         <button
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            onSelectDetection(item);
-                          }}
-                          className="px-2.5 py-0.5 text-[11px] font-mono border border-zinc-700 bg-zinc-900 hover:bg-zinc-800 hover:border-zinc-500 text-zinc-200 rounded transition-colors"
+                          onClick={() => onSelectDetection(item)}
+                          className="px-2.5 py-0.5 text-[11px] border border-zinc-700 bg-zinc-900 hover:bg-zinc-800 hover:border-zinc-500 text-zinc-200 rounded transition-colors"
                         >
                           INSPECT
                         </button>
@@ -336,10 +304,8 @@ export const RealtimeDetectionPanel: React.FC<RealtimeDetectionPanelProps> = ({
                 })
               ) : (
                 <tr>
-                  <td colSpan={7} className="py-12 text-center font-mono">
-                    <div className="text-zinc-500 text-xs font-semibold tracking-wider">
-                      NO DETECTIONS AVAILABLE FOR CURRENT FILTER
-                    </div>
+                  <td colSpan={8} className="py-12 text-center text-zinc-500">
+                    NO DETECTIONS AVAILABLE FOR CURRENT FILTER
                   </td>
                 </tr>
               )}
@@ -349,7 +315,7 @@ export const RealtimeDetectionPanel: React.FC<RealtimeDetectionPanelProps> = ({
       </div>
 
       {/* Advanced ML Details (Collapsed by default) */}
-      <div className="terminal-card border border-zinc-800 bg-zinc-950/40 rounded-sm font-mono text-xs">
+      <div className="terminal-card border border-[#27272A] bg-zinc-950/40 rounded-sm text-xs">
         <button
           onClick={() => setShowAdvanced(!showAdvanced)}
           className="w-full flex items-center justify-between px-4 py-2.5 text-zinc-400 hover:text-zinc-200 transition-colors"

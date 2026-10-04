@@ -75,7 +75,7 @@ export const FlowInvestigationModal: React.FC<FlowInvestigationModalProps> = ({
                 {detection.source_ip}:{detection.source_port}
               </div>
               <div className="text-zinc-500 py-0.5">
-                <ArrowDown className="w-4 h-4 animate-bounce text-zinc-400" />
+                <ArrowDown className="w-4 h-4 text-zinc-500" />
               </div>
               <div className="text-white text-sm font-semibold tracking-wide bg-zinc-900/80 px-3 py-1 rounded border border-zinc-800">
                 {detection.destination_ip}:{detection.destination_port}
