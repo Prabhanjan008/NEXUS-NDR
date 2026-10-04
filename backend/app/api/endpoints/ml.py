@@ -434,14 +434,22 @@ def detect_live_flow(
 
 
 @router.get("/detection/status")
-def get_realtime_detection_status(db: Session = Depends(get_db)) -> Dict[str, Any]:
+def get_realtime_detection_status(
+    session_only: Optional[bool] = Query(False, description="Filter to current session only"),
+    session_id: Optional[str] = Query(None, description="Filter by session ID"),
+    db: Session = Depends(get_db)
+) -> Dict[str, Any]:
     """
-    Returns the current operational status, threshold used, and cumulative
-    detection telemetry from the real-time anomaly detection engine.
+    Returns current operational status, threshold used, session telemetry,
+    and cumulative detection telemetry from the real-time anomaly detection engine.
     """
     from app.services.realtime_detection_service import realtime_detection_service
     try:
-        return realtime_detection_service.get_detection_status(db=db)
+        return realtime_detection_service.get_detection_status(
+            session_only=session_only or False,
+            session_id=session_id,
+            db=db,
+        )
     except Exception as e:
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
@@ -454,11 +462,14 @@ def get_realtime_detection_results(
     limit: int = Query(50, ge=1, le=1000, description="Maximum number of detection records to return"),
     offset: int = Query(0, ge=0, description="Record pagination offset"),
     status_filter: Optional[str] = Query(None, description="Filter by decision: 'ANOMALOUS' or 'NORMAL'"),
+    session_only: Optional[bool] = Query(False, description="Filter to current session only"),
+    session_id: Optional[str] = Query(None, description="Filter by session ID"),
     db: Session = Depends(get_db),
 ) -> Dict[str, Any]:
     """
     Returns recent real-time flow detection results with anomaly scores,
     threshold decisions, and flow parameters.
+    Supports session isolation (Phase 14).
     """
     from app.services.realtime_detection_service import realtime_detection_service
     try:
@@ -466,6 +477,8 @@ def get_realtime_detection_results(
             limit=limit,
             offset=offset,
             status_filter=status_filter,
+            session_only=session_only or False,
+            session_id=session_id,
             db=db,
         )
     except Exception as e:
@@ -485,10 +498,13 @@ def get_alerts(
     offset: int = Query(0, ge=0, description="Pagination offset"),
     status: Optional[str] = Query(None, description="Filter by status: 'OPEN', 'ACKNOWLEDGED', 'RESOLVED'"),
     severity: Optional[str] = Query(None, description="Filter by severity: 'MEDIUM', 'HIGH', 'CRITICAL'"),
+    session_only: Optional[bool] = Query(False, description="Filter to current session only"),
+    session_id: Optional[str] = Query(None, description="Filter by session ID"),
     db: Session = Depends(get_db),
 ) -> Dict[str, Any]:
     """
     Returns paginated real alerts originating from authentic LIVE network events.
+    Supports session isolation (Phase 14).
     """
     from app.services.alert_service import alert_service
     try:
@@ -497,6 +513,8 @@ def get_alerts(
             offset=offset,
             status_filter=status,
             severity_filter=severity,
+            session_only=session_only or False,
+            session_id=session_id,
             db=db,
         )
     except Exception as e:
@@ -507,14 +525,28 @@ def get_alerts(
 
 
 @router.get("/alerts/summary")
-def get_alerts_summary(db: Session = Depends(get_db)) -> Dict[str, Any]:
+def get_alerts_summary(
+    session_only: Optional[bool] = Query(False, description="Filter to current session only"),
+    session_id: Optional[str] = Query(None, description="Filter by session ID"),
+    db: Session = Depends(get_db)
+) -> Dict[str, Any]:
     """
     Returns aggregated real alert metrics directly from the database:
     total_open, total_acknowledged, total_resolved, medium_count, high_count, critical_count.
+    Supports session isolation (Phase 14).
     """
     from app.services.alert_service import alert_service
     try:
-        return alert_service.get_alerts_summary(db=db)
+        return alert_service.get_alerts_summary(
+            session_only=session_only or False,
+            session_id=session_id,
+            db=db,
+        )
+    except Exception as e:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"Failed to fetch alerts summary: {str(e)}",
+        )
     except Exception as e:
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,

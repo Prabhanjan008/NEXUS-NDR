@@ -68,6 +68,9 @@ interface RealtimeDetectionPanelProps {
   error: string | null;
   onRefresh: () => void;
   loading: boolean;
+  sessionScope?: 'CURRENT' | 'ALL';
+  onSessionScopeChange?: (s: 'CURRENT' | 'ALL') => void;
+  sessionInfo?: any;
 }
 
 export const RealtimeDetectionPanel: React.FC<RealtimeDetectionPanelProps> = ({
@@ -81,12 +84,71 @@ export const RealtimeDetectionPanel: React.FC<RealtimeDetectionPanelProps> = ({
   error,
   onRefresh,
   loading,
+  sessionScope = 'CURRENT',
+  onSessionScopeChange,
+  sessionInfo,
 }) => {
   const [showAdvanced, setShowAdvanced] = useState<boolean>(false);
   const dynamicThreshold = status?.threshold_used !== undefined && status?.threshold_used !== null ? status.threshold_used : 0.6176;
 
   return (
     <div className="space-y-5 font-mono">
+      {/* Session Isolation Banner (Phase 14 Section 13) */}
+      <div className="terminal-card p-4 rounded-sm border-l-4 border-l-emerald-500 bg-zinc-950/80 flex flex-col md:flex-row md:items-center justify-between gap-4">
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 text-xs font-mono">
+          <div>
+            <span className="text-[10px] text-zinc-500 uppercase block font-semibold">SESSION START</span>
+            <span className="text-white font-bold text-sm block mt-0.5">
+              {sessionInfo?.started_at ? new Date(sessionInfo.started_at).toLocaleTimeString() : '--:--:--'}
+            </span>
+          </div>
+          <div>
+            <span className="text-[10px] text-zinc-500 uppercase block font-semibold">SESSION STATUS</span>
+            <span className={`font-bold text-sm block mt-0.5 ${sessionInfo?.status === 'RUNNING' ? 'text-emerald-400 animate-pulse' : 'text-zinc-400'}`}>
+              {sessionInfo?.status || (isMonitorRunning ? 'RUNNING' : 'STOPPED')}
+            </span>
+          </div>
+          <div>
+            <span className="text-[10px] text-zinc-500 uppercase block font-semibold">SESSION FLOWS</span>
+            <span className="text-white font-bold text-sm block mt-0.5">
+              {(sessionInfo?.flow_count ?? 0).toLocaleString()}
+            </span>
+          </div>
+          <div>
+            <span className="text-[10px] text-zinc-500 uppercase block font-semibold">SESSION ANOMALIES</span>
+            <span className="text-red-400 font-bold text-sm block mt-0.5">
+              {(sessionInfo?.anomalous_count ?? 0).toLocaleString()}
+            </span>
+          </div>
+        </div>
+
+        {/* Scope Selector: CURRENT SESSION vs ALL HISTORICAL LIVE */}
+        {onSessionScopeChange && (
+          <div className="flex items-center space-x-1.5 self-start md:self-auto text-xs">
+            <button
+              onClick={() => onSessionScopeChange('CURRENT')}
+              className={`px-3 py-1.5 rounded text-xs transition-colors border font-semibold ${
+                sessionScope === 'CURRENT'
+                  ? 'bg-emerald-950/80 text-emerald-300 border-emerald-600'
+                  : 'bg-zinc-900 text-zinc-400 border-zinc-800 hover:text-white'
+              }`}
+            >
+              ● CURRENT SESSION
+            </button>
+            <button
+              onClick={() => onSessionScopeChange('ALL')}
+              className={`px-3 py-1.5 rounded text-xs transition-colors border font-semibold ${
+                sessionScope === 'ALL'
+                  ? 'bg-zinc-800 text-white border-zinc-600'
+                  : 'bg-zinc-900 text-zinc-400 border-zinc-800 hover:text-white'
+              }`}
+            >
+              ALL HISTORICAL LIVE
+            </button>
+          </div>
+        )}
+      </div>
+
       {/* Backend API Error Banner if unreachable */}
       {error && (
         <div className="terminal-card border-red-900/60 bg-red-950/20 p-4 rounded-sm flex items-center space-x-3 text-xs text-red-400">

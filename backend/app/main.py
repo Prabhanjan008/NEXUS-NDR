@@ -66,3 +66,24 @@ def api_v1_health_check(db: Session = Depends(get_db)):
 app.include_router(api_router, prefix=settings.API_V1_PREFIX)
 app.include_router(api_router, prefix="/api")
 
+
+@app.on_event("startup")
+def startup_session_recovery():
+    """
+    On backend restart, check for any unfinalized RUNNING monitoring sessions.
+    Safely mark previous sessions STOPPED with appropriate timestamps/state and counts (Section 16).
+    """
+    from app.core.database import SessionLocal
+    from app.models.monitoring_session import MonitoringSession
+    from app.services.session_service import session_service
+
+    db = SessionLocal()
+    try:
+        running = db.query(MonitoringSession).filter(MonitoringSession.status == "RUNNING").all()
+        for s in running:
+            session_service.stop_session(session_id=s.id, db=db)
+    except Exception as e:
+        print(f"[STARTUP] Error recovering sessions: {e}")
+    finally:
+        db.close()
+

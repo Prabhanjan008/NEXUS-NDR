@@ -84,16 +84,27 @@ def get_traffic_flows(
     protocol: Optional[str] = Query(None, description="Filter by protocol (TCP, UDP, ICMP)"),
     traffic_scope: Optional[str] = Query(None, description="Filter by scope: INTERNAL or EXTERNAL"),
     source_type: Optional[str] = Query("LIVE", description="Filter by source type: LIVE, TEST, or ALL"),
+    session_only: Optional[bool] = Query(False, description="Filter to current active session only"),
+    session_id: Optional[str] = Query(None, description="Filter by monitoring session ID"),
     db: Session = Depends(get_db),
 ):
     """
     Retrieves paginated network flow records with optional filtering.
-    Defaults to LIVE production traffic only.
+    Defaults to LIVE production traffic only. Supports session isolation (Phase 14).
     """
     query = db.query(NetworkEvent)
 
     if source_type and source_type.upper() != "ALL":
         query = query.filter(NetworkEvent.source_type == source_type.upper())
+    if session_id:
+        query = query.filter(NetworkEvent.session_id == session_id)
+    elif session_only:
+        from app.services.session_service import session_service
+        active = session_service.get_active_session(db=db)
+        if active:
+            query = query.filter(NetworkEvent.session_id == active.id)
+        else:
+            query = query.filter(NetworkEvent.session_id == "__NONE__")
     if device_id:
         query = query.filter((NetworkEvent.source_device_id == device_id) | (NetworkEvent.source_ip == device_id))
     if protocol:
@@ -119,15 +130,28 @@ def get_traffic_flows(
 @router.get("/analytics", response_model=Dict[str, Any])
 def get_traffic_analytics(
     source_type: Optional[str] = Query("LIVE", description="Filter by source type: LIVE, TEST, or ALL"),
+    session_only: Optional[bool] = Query(False, description="Filter to current active session only"),
+    session_id: Optional[str] = Query(None, description="Filter by monitoring session ID"),
     db: Session = Depends(get_db)
 ):
     """
     Calculates aggregated network traffic metrics for LIVE production traffic:
     Protocol distribution, internal vs external volumes, and top communicating devices.
+    Supports session isolation (Phase 14).
     """
     base_query = db.query(NetworkEvent)
     if source_type and source_type.upper() != "ALL":
         base_query = base_query.filter(NetworkEvent.source_type == source_type.upper())
+
+    if session_id:
+        base_query = base_query.filter(NetworkEvent.session_id == session_id)
+    elif session_only:
+        from app.services.session_service import session_service
+        active = session_service.get_active_session(db=db)
+        if active:
+            base_query = base_query.filter(NetworkEvent.session_id == active.id)
+        else:
+            base_query = base_query.filter(NetworkEvent.session_id == "__NONE__")
 
     total_events = base_query.count()
     total_bytes = base_query.with_entities(func.sum(NetworkEvent.byte_count)).scalar() or 0
@@ -283,13 +307,28 @@ class LiveMonitorStartRequest(BaseModel):
 
 
 @router.get("/live-monitor/status", tags=["Continuous Live Monitor"])
-def get_live_monitor_status():
+def get_live_monitor_status(db: Session = Depends(get_db)):
     """
     Returns real-time operational status and metrics of continuous live monitor.
     States: STOPPED, STARTING, RUNNING, STOPPING, ERROR.
+    Includes active session telemetry (Phase 14).
     """
     from app.services.flow_aggregator import live_monitor
-    return live_monitor.get_status()
+    from app.services.session_service import session_service
+    status_data = live_monitor.get_status()
+    session_data = session_service.get_session_telemetry(db=db)
+    status_data["session"] = session_data
+    return status_data
+
+
+@router.get("/live-monitor/session", tags=["Continuous Live Monitor"])
+def get_live_monitor_session(session_id: Optional[str] = None, db: Session = Depends(get_db)):
+    """
+    Returns current or latest isolated monitoring session telemetry (Phase 14).
+    All numbers originate strictly from authentic persisted session data.
+    """
+    from app.services.session_service import session_service
+    return session_service.get_session_telemetry(session_id=session_id, db=db)
 
 
 @router.post("/live-monitor/start", tags=["Continuous Live Monitor"])

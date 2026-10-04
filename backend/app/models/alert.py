@@ -23,6 +23,7 @@ class Alert(Base):
     created_at = Column(DateTime, default=datetime.utcnow, nullable=False, index=True)
     acknowledged_at = Column(DateTime, nullable=True)
     resolved_at = Column(DateTime, nullable=True)
+    session_id = Column(String(36), ForeignKey("monitoring_sessions.id", ondelete="SET NULL"), nullable=True, index=True)
 
     __table_args__ = (
         UniqueConstraint("event_id", "model_version", name="uq_alert_event_model"),
@@ -31,6 +32,7 @@ class Alert(Base):
     # Relationships
     event = relationship("NetworkEvent", foreign_keys=[event_id], back_populates="alert")
     audit_logs = relationship("AlertAuditLog", back_populates="alert", cascade="all, delete-orphan", order_by="AlertAuditLog.timestamp.asc()")
+    session = relationship("MonitoringSession", back_populates="alerts")
 
 
 class AlertAuditLog(Base):

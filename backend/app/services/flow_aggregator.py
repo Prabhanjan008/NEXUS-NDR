@@ -121,9 +121,15 @@ class FlowAggregator:
     Tracks active 5-tuple conversations and finalizes flows on inactivity timeout.
     """
 
-    def __init__(self, inactivity_timeout: float = 5.0, db_session: Optional[Session] = None):
+    def __init__(
+        self,
+        inactivity_timeout: float = 5.0,
+        db_session: Optional[Session] = None,
+        session_id: Optional[str] = None,
+    ):
         self.inactivity_timeout = inactivity_timeout
         self._external_db = db_session
+        self.session_id = session_id
         self._lock = threading.RLock()
 
         # Flow tracking structures
@@ -330,6 +336,7 @@ class FlowAggregator:
                 # 2. Build NetworkEvent record (default ports to 0 for ICMP/other protocols without ports)
                 event = NetworkEvent(
                     id=str(uuid.uuid4()),
+                    session_id=self.session_id,
                     timestamp=datetime.utcfromtimestamp(flow.first_seen),
                     source_device_id=source_dev_id,
                     source_ip=flow.source_ip,
@@ -356,6 +363,22 @@ class FlowAggregator:
                 with self._lock:
                     self.flows_written_to_db += inserted_count
                 logger.info(f"Persisted {inserted_count} completed LIVE flows to database.")
+
+                # Update session counters in DB if session is active
+                if self.session_id:
+                    try:
+                        from app.services.session_service import session_service
+                        tot_pkts = sum(e.packet_count for e in events_to_insert)
+                        tot_bytes = sum(e.byte_count for e in events_to_insert)
+                        session_service.update_session_counts(
+                            session_id=self.session_id,
+                            added_flows=len(events_to_insert),
+                            added_packets=tot_pkts,
+                            added_bytes=tot_bytes,
+                            db=db,
+                        )
+                    except Exception as sce:
+                        logger.debug(f"Error updating session counts: {sce}")
 
                 # Real-Time Live Anomaly Detection (Phase 10)
                 try:
@@ -480,6 +503,7 @@ class ContinuousLiveMonitor:
 
     def __init__(self):
         self.status = "STOPPED"  # STOPPED, STARTING, RUNNING, STOPPING, ERROR
+        self.current_session_id: Optional[str] = None
         self.selected_interface: Optional[str] = None
         self.started_at: Optional[datetime] = None
         self.stopped_at: Optional[datetime] = None
@@ -507,6 +531,7 @@ class ContinuousLiveMonitor:
 
             return {
                 "status": self.status,
+                "session_id": self.current_session_id,
                 "selected_interface": self.selected_interface,
                 "packets_received": pkts,
                 "active_flows": active,
@@ -606,20 +631,29 @@ class ContinuousLiveMonitor:
                 self.last_error = "No valid network interface detected"
             raise ValueError(self.last_error)
 
+        # Create persistent isolated monitoring session (Phase 14)
+        from app.services.session_service import session_service
+        new_session = session_service.create_session(interface=target_iface)
+
         with self._lock:
+            self.current_session_id = new_session.id
             self.selected_interface = target_iface
-            self.started_at = datetime.utcnow()
+            self.started_at = new_session.started_at
             self.stopped_at = None
-            self._aggregator = FlowAggregator(inactivity_timeout=inactivity_timeout)
+            self._aggregator = FlowAggregator(
+                inactivity_timeout=inactivity_timeout,
+                session_id=new_session.id,
+            )
             self._stop_event.clear()
             self.status = "RUNNING"
 
         print("\n" + "=" * 55)
         print("[LIVE MONITOR]")
-        print("Capture started")
-        print(f"Interface: {target_iface}")
+        print("Capture started (NEW ISOLATED SESSION)")
+        print(f"Session ID: {new_session.id}")
+        print(f"Interface : {target_iface}")
         print("=" * 55 + "\n")
-        logger.info(f"[LIVE MONITOR] Capture started on Interface: {target_iface}")
+        logger.info(f"[LIVE MONITOR] Capture started. Session ID: {new_session.id} on Interface: {target_iface}")
 
         # Start sniffer in daemon thread
         self._worker_thread = threading.Thread(
@@ -645,6 +679,7 @@ class ContinuousLiveMonitor:
             if self.status == "STOPPED":
                 return self.get_status()
             self.status = "STOPPING"
+            stopping_session_id = self.current_session_id
 
         logger.info("[LIVE MONITOR] Stopping continuous capture and finalizing active flows...")
         self._stop_event.set()
@@ -660,6 +695,18 @@ class ContinuousLiveMonitor:
             except Exception as e:
                 logger.error(f"[LIVE MONITOR] Error in final flush: {e}")
 
+        # Finalize and persist monitoring session (Phase 14)
+        if stopping_session_id:
+            try:
+                from app.services.session_service import session_service
+                session_service.stop_session(
+                    session_id=stopping_session_id,
+                    packet_count=self._aggregator.packets_received if self._aggregator else 0,
+                    flow_count=self._aggregator.flows_written_to_db if self._aggregator else 0,
+                )
+            except Exception as se:
+                logger.error(f"[LIVE MONITOR] Error stopping session {stopping_session_id}: {se}")
+
         with self._lock:
             self.stopped_at = datetime.utcnow()
             self.status = "STOPPED"
@@ -670,6 +717,7 @@ class ContinuousLiveMonitor:
         print("\n" + "=" * 55)
         print("[LIVE MONITOR] CAPTURE STOPPED")
         print("=" * 55)
+        print(f"SESSION ID: {stopping_session_id}")
         print(f"PACKETS RECEIVED: {self._aggregator.packets_received if self._aggregator else 0}")
         print(f"ACTIVE FLOWS: 0")
         print(f"COMPLETED FLOWS: {self._aggregator.flows_created if self._aggregator else 0}")

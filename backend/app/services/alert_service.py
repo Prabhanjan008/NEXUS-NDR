@@ -297,10 +297,13 @@ class AlertService:
         offset: int = 0,
         status_filter: Optional[str] = None,
         severity_filter: Optional[str] = None,
+        session_only: bool = False,
+        session_id: Optional[str] = None,
         db: Optional[Session] = None,
     ) -> Dict[str, Any]:
         """
         Returns paginated persistent alerts joined with linked authentic LIVE network events.
+        Supports session isolation (Phase 14).
         """
         owns_session = False
         if db is None:
@@ -313,6 +316,16 @@ class AlertService:
                 .join(NetworkEvent, Alert.event_id == NetworkEvent.id)
                 .filter(NetworkEvent.source_type == "LIVE")
             )
+
+            if session_id:
+                query = query.filter((Alert.session_id == session_id) | (NetworkEvent.session_id == session_id))
+            elif session_only:
+                from app.services.session_service import session_service
+                active = session_service.get_active_session(db=db)
+                if active:
+                    query = query.filter((Alert.session_id == active.id) | (NetworkEvent.session_id == active.id))
+                else:
+                    query = query.filter(Alert.id == "__NONE__")
 
             if status_filter:
                 query = query.filter(Alert.status == status_filter.upper())
@@ -357,6 +370,7 @@ class AlertService:
                     "severity": alert.severity,
                     "status": alert.status,
                     "alert_status": alert.status,
+                    "session_id": getattr(alert, "session_id", None) or getattr(event, "session_id", None),
                     "created_at": alert.created_at.isoformat(),
                     "acknowledged_at": alert.acknowledged_at.isoformat() if alert.acknowledged_at else None,
                     "resolved_at": alert.resolved_at.isoformat() if alert.resolved_at else None,
@@ -370,6 +384,8 @@ class AlertService:
                 "offset": offset,
                 "status_filter": status_filter,
                 "severity_filter": severity_filter,
+                "session_id": session_id,
+                "session_only": session_only,
                 "alerts": items,
                 "items": items,
             }
@@ -469,9 +485,15 @@ class AlertService:
             if owns_session:
                 db.close()
 
-    def get_alerts_summary(self, db: Optional[Session] = None) -> Dict[str, Any]:
+    def get_alerts_summary(
+        self,
+        session_only: bool = False,
+        session_id: Optional[str] = None,
+        db: Optional[Session] = None,
+    ) -> Dict[str, Any]:
         """
         Returns aggregated SOC alert metrics directly from the database.
+        Supports session isolation (Phase 14).
         """
         owns_session = False
         if db is None:
@@ -479,13 +501,24 @@ class AlertService:
             owns_session = True
 
         try:
-            open_count = db.query(Alert).filter(Alert.status == "OPEN").count()
-            ack_count = db.query(Alert).filter(Alert.status == "ACKNOWLEDGED").count()
-            res_count = db.query(Alert).filter(Alert.status == "RESOLVED").count()
+            base_q = db.query(Alert)
+            if session_id:
+                base_q = base_q.filter(Alert.session_id == session_id)
+            elif session_only:
+                from app.services.session_service import session_service
+                active = session_service.get_active_session(db=db)
+                if active:
+                    base_q = base_q.filter(Alert.session_id == active.id)
+                else:
+                    base_q = base_q.filter(Alert.id == "__NONE__")
 
-            med_count = db.query(Alert).filter(Alert.severity == "MEDIUM").count()
-            high_count = db.query(Alert).filter(Alert.severity == "HIGH").count()
-            crit_count = db.query(Alert).filter(Alert.severity == "CRITICAL").count()
+            open_count = base_q.filter(Alert.status == "OPEN").count()
+            ack_count = base_q.filter(Alert.status == "ACKNOWLEDGED").count()
+            res_count = base_q.filter(Alert.status == "RESOLVED").count()
+
+            med_count = base_q.filter(Alert.severity == "MEDIUM").count()
+            high_count = base_q.filter(Alert.severity == "HIGH").count()
+            crit_count = base_q.filter(Alert.severity == "CRITICAL").count()
 
             return {
                 "total_open": open_count,
@@ -501,6 +534,8 @@ class AlertService:
                 "MEDIUM": med_count,
                 "HIGH": high_count,
                 "CRITICAL": crit_count,
+                "session_only": session_only,
+                "session_id": session_id,
             }
         finally:
             if owns_session:

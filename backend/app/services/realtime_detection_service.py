@@ -411,6 +411,7 @@ class RealtimeDetectionService:
                         sev = calculate_severity(anomaly_score, self.threshold_value)
                         alert_rec = Alert(
                             id=str(uuid.uuid4()),
+                            session_id=getattr(event, "session_id", None),
                             event_id=event_id,
                             anomaly_score=anomaly_score,
                             threshold=self.threshold_value,
@@ -627,6 +628,7 @@ class RealtimeDetectionService:
                         sev = calculate_severity(score, self.threshold_value)
                         alert_rec = Alert(
                             id=str(uuid.uuid4()),
+                            session_id=getattr(ev, "session_id", None),
                             event_id=eid,
                             anomaly_score=score,
                             threshold=self.threshold_value,
@@ -714,33 +716,66 @@ class RealtimeDetectionService:
             if owns_session:
                 db.close()
 
-    def get_detection_status(self, db: Optional[Session] = None) -> Dict[str, Any]:
-        """Provides current operational status and cumulative telemetry counters."""
-        with self._lock:
-            total_scored = self.total_flows_scored
-            normal_count = self.normal_flows_count
-            anomalous_count = self.anomalous_flows_count
+    def get_detection_status(
+        self,
+        session_only: bool = False,
+        session_id: Optional[str] = None,
+        db: Optional[Session] = None,
+    ) -> Dict[str, Any]:
+        """Provides current operational status, session telemetry, and cumulative telemetry counters."""
+        owns_session = False
+        if db is None:
+            db = SessionLocal()
+            owns_session = True
 
-            if db is not None:
-                try:
-                    db_total = (
-                        db.query(CalibrationResult)
-                        .filter(CalibrationResult.calibration_version == self.calibration_version)
-                        .count()
+        try:
+            from app.services.session_service import session_service
+            active_session = session_service.get_active_session(db=db)
+            target_session = None
+            if session_id:
+                target_session = session_service.get_session_by_id(session_id, db=db)
+            elif session_only or active_session:
+                target_session = active_session
+
+            # Cumulative database totals
+            db_total = (
+                db.query(CalibrationResult)
+                .filter(CalibrationResult.calibration_version == self.calibration_version)
+                .count()
+            )
+            db_anom = (
+                db.query(CalibrationResult)
+                .filter(
+                    CalibrationResult.calibration_version == self.calibration_version,
+                    CalibrationResult.calibrated_status == "ANOMALOUS",
+                )
+                .count()
+            )
+            db_normal = max(0, db_total - db_anom)
+
+            if target_session:
+                sess_query = (
+                    db.query(CalibrationResult)
+                    .join(NetworkEvent, CalibrationResult.event_id == NetworkEvent.id)
+                    .filter(
+                        CalibrationResult.calibration_version == self.calibration_version,
+                        NetworkEvent.session_id == target_session.id,
                     )
-                    db_anom = (
-                        db.query(CalibrationResult)
-                        .filter(
-                            CalibrationResult.calibration_version == self.calibration_version,
-                            CalibrationResult.calibrated_status == "ANOMALOUS",
-                        )
-                        .count()
-                    )
-                    total_scored = max(total_scored, db_total)
-                    anomalous_count = max(anomalous_count, db_anom)
-                    normal_count = max(normal_count, total_scored - anomalous_count)
-                except Exception as e:
-                    logger.debug(f"[REALTIME DETECTION] Error reading db counts in get_detection_status: {e}")
+                )
+                session_total = sess_query.count()
+                session_anom = sess_query.filter(CalibrationResult.calibrated_status == "ANOMALOUS").count()
+                session_normal = max(0, session_total - session_anom)
+
+                total_scored = session_total
+                anomalous_count = session_anom
+                normal_count = session_normal
+            else:
+                total_scored = db_total
+                anomalous_count = db_anom
+                normal_count = db_normal
+                session_total = 0
+                session_anom = 0
+                session_normal = 0
 
             return {
                 "status": "READY" if self.is_ready else "ERROR",
@@ -753,6 +788,10 @@ class RealtimeDetectionService:
                 "total_flows_scored": total_scored,
                 "normal_flows_count": normal_count,
                 "anomalous_flows_count": anomalous_count,
+                "session_id": target_session.id if target_session else None,
+                "session_flows_scored": session_total,
+                "session_normal_count": session_normal,
+                "session_anomalous_count": session_anom,
                 "duplicates_prevented": self.duplicates_prevented,
                 "test_flows_rejected": self.test_flows_rejected,
                 "model_errors_count": self.model_errors_count,
@@ -761,18 +800,28 @@ class RealtimeDetectionService:
                 "load_error": self.load_error,
                 "source_type_filter": "LIVE",
                 "sample_data_used": False,
+                "historical": {
+                    "total_flows_scored": db_total,
+                    "normal_flows_count": db_normal,
+                    "anomalous_flows_count": db_anom,
+                },
             }
+        finally:
+            if owns_session:
+                db.close()
 
     def get_recent_results(
         self,
         limit: int = 50,
         offset: int = 0,
         status_filter: Optional[str] = None,
+        session_only: bool = False,
+        session_id: Optional[str] = None,
         db: Optional[Session] = None,
     ) -> Dict[str, Any]:
         """
-        Retrieves recent detection results from the database with pagination
-        and status filtering.
+        Retrieves recent detection results from the database with pagination,
+        status filtering, and optional session isolation.
         """
         owns_session = False
         if db is None:
@@ -788,6 +837,16 @@ class RealtimeDetectionService:
                     NetworkEvent.source_type == "LIVE",
                 )
             )
+
+            if session_id:
+                query = query.filter(NetworkEvent.session_id == session_id)
+            elif session_only:
+                from app.services.session_service import session_service
+                active = session_service.get_active_session(db=db)
+                if active:
+                    query = query.filter(NetworkEvent.session_id == active.id)
+                else:
+                    query = query.filter(NetworkEvent.session_id == "__NONE__")
 
             if status_filter:
                 query = query.filter(CalibrationResult.calibrated_status == status_filter.upper())
@@ -805,6 +864,7 @@ class RealtimeDetectionService:
                 items.append({
                     "id": calib.id,
                     "event_id": calib.event_id,
+                    "session_id": event.session_id,
                     "timestamp": calib.created_at.isoformat() if calib.created_at else None,
                     "source_ip": event.source_ip,
                     "destination_ip": event.destination_ip,
@@ -829,6 +889,8 @@ class RealtimeDetectionService:
                 "limit": limit,
                 "offset": offset,
                 "status_filter": status_filter,
+                "session_id": session_id,
+                "session_only": session_only,
                 "model_version": self.model_version,
                 "calibration_version": self.calibration_version,
                 "threshold_used": self.threshold_value,

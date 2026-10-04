@@ -25,8 +25,11 @@ class NetworkEvent(Base):
     traffic_scope = Column(String(16), default="INTERNAL", nullable=False)  # INTERNAL, EXTERNAL, MIXED, UNKNOWN
     is_external = Column(Boolean, default=False, nullable=False)
     source_type = Column(String(16), default="LIVE", nullable=False, index=True)  # LIVE, TEST
+    session_id = Column(String(36), ForeignKey("monitoring_sessions.id", ondelete="SET NULL"), nullable=True, index=True)
 
     # Relationships
     device = relationship("Device", back_populates="events")
     anomaly = relationship("Anomaly", back_populates="event", uselist=False)
     alert = relationship("Alert", back_populates="event", uselist=False)
+    session = relationship("MonitoringSession", back_populates="events")
+

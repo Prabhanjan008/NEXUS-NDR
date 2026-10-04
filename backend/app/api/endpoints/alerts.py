@@ -18,11 +18,14 @@ def get_alerts(
     offset: int = Query(0, ge=0, description="Pagination offset"),
     status: Optional[str] = Query(None, description="Filter by status: 'OPEN', 'ACKNOWLEDGED', 'RESOLVED'"),
     severity: Optional[str] = Query(None, description="Filter by severity: 'MEDIUM', 'HIGH', 'CRITICAL'"),
+    session_only: Optional[bool] = Query(False, description="Filter to current session alerts only"),
+    session_id: Optional[str] = Query(None, description="Filter by session ID"),
     db: Session = Depends(get_db),
 ) -> Dict[str, Any]:
     """
     Returns paginated real alerts originating from authentic LIVE network events.
     Sorted strictly by CRITICAL -> HIGH -> MEDIUM, and newest first within each severity.
+    Supports session isolation (Phase 14).
     """
     try:
         return alert_service.get_alerts(
@@ -30,6 +33,8 @@ def get_alerts(
             offset=offset,
             status_filter=status,
             severity_filter=severity,
+            session_only=session_only or False,
+            session_id=session_id,
             db=db,
         )
     except Exception as e:
@@ -41,13 +46,22 @@ def get_alerts(
 
 
 @router.get("/summary", response_model=None)
-def get_alerts_summary(db: Session = Depends(get_db)) -> Dict[str, Any]:
+def get_alerts_summary(
+    session_only: Optional[bool] = Query(False, description="Filter to current session alerts only"),
+    session_id: Optional[str] = Query(None, description="Filter by session ID"),
+    db: Session = Depends(get_db)
+) -> Dict[str, Any]:
     """
     Returns aggregated real alert metrics directly from the database:
     CRITICAL, HIGH, MEDIUM, OPEN, ACKNOWLEDGED, RESOLVED.
+    Supports session isolation (Phase 14).
     """
     try:
-        return alert_service.get_alerts_summary(db=db)
+        return alert_service.get_alerts_summary(
+            session_only=session_only or False,
+            session_id=session_id,
+            db=db,
+        )
     except Exception as e:
         logger.error(f"Error fetching alert summary: {e}")
         raise HTTPException(

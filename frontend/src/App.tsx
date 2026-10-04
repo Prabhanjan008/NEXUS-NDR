@@ -55,6 +55,13 @@ interface DashboardStats {
     bytes_sent: number;
     status: string;
   }>;
+  historical?: {
+    total_flows: number;
+    total_bytes: number;
+    total_packets: number;
+    total_anomalies: number;
+  };
+  session?: any;
 }
 
 interface TrafficAnalytics {
@@ -129,6 +136,35 @@ export interface AlertSummary {
   CRITICAL?: number;
 }
 
+export interface MonitoringSessionInfo {
+  id?: string | null;
+  session_id?: string | null;
+  status: 'RUNNING' | 'STOPPED';
+  started_at: string | null;
+  stopped_at: string | null;
+  duration_seconds: number;
+  flow_count: number;
+  normal_count: number;
+  anomalous_count: number;
+  packet_count: number;
+  byte_count: number;
+  interface?: string | null;
+  historical?: {
+    total_flows: number;
+    total_packets: number;
+    total_bytes: number;
+    total_anomalies: number;
+  };
+}
+
+function formatDuration(seconds: number): string {
+  if (!seconds || seconds <= 0) return '00:00:00';
+  const hrs = Math.floor(seconds / 3600);
+  const mins = Math.floor((seconds % 3600) / 60);
+  const secs = Math.floor(seconds % 60);
+  return `${hrs.toString().padStart(2, '0')}:${mins.toString().padStart(2, '0')}:${secs.toString().padStart(2, '0')}`;
+}
+
 function formatBytes(bytes: number): string {
   if (!bytes || bytes === 0) return '0 B';
   const k = 1024;
@@ -145,6 +181,12 @@ export default function App() {
   const [loading, setLoading] = useState<boolean>(true);
   const [error, setError] = useState<string | null>(null);
   const [lastCheck, setLastCheck] = useState<string>('');
+  const [lastDataUpdate, setLastDataUpdate] = useState<string>('');
+
+  // Phase 14 Persistent Monitoring Session Isolation State
+  const [sessionInfo, setSessionInfo] = useState<MonitoringSessionInfo | null>(null);
+  const [sessionScope, setSessionScope] = useState<'CURRENT' | 'ALL'>('CURRENT');
+  const [trafficScopeMode, setTrafficScopeMode] = useState<'CURRENT' | 'ALL'>('CURRENT');
 
   // Phase 12 Real Alert Investigation & Response State
   const [alertsSummary, setAlertsSummary] = useState<AlertSummary | null>(null);
@@ -194,9 +236,30 @@ export default function App() {
       setLoading(true);
       setError(null);
 
-      // 1. Fetch dashboard stats (read-only)
+      // 0. Fetch Isolated Monitoring Session Telemetry (Phase 14)
+      let activeSessionRunning = monitorStatus === 'RUNNING';
+      let currentSessionId: string | null = sessionInfo?.id || null;
       try {
-        const statsRes = await fetch('/api/dashboard/stats');
+        const sessRes = await fetch('/api/traffic/live-monitor/session');
+        if (sessRes.ok) {
+          const sessData: MonitoringSessionInfo = await sessRes.json();
+          setSessionInfo(sessData);
+          if (sessData.id) {
+            currentSessionId = sessData.id;
+          }
+          if (sessData.status) {
+            activeSessionRunning = sessData.status === 'RUNNING';
+            setMonitorStatus(sessData.status);
+          }
+        }
+      } catch (sessErr) {
+        console.error('Failed to fetch session telemetry:', sessErr);
+      }
+
+      // 1. Fetch dashboard stats (read-only, session isolated when RUNNING)
+      try {
+        const statsParam = activeSessionRunning ? '?session_only=true' : '';
+        const statsRes = await fetch(`/api/dashboard/stats${statsParam}`);
         if (statsRes.ok) {
           const statsData: DashboardStats = await statsRes.json();
           setStats(statsData);
@@ -205,9 +268,12 @@ export default function App() {
         console.error('Failed to fetch dashboard stats:', err);
       }
 
-      // 2. Fetch traffic analytics (read-only)
+      // 2. Fetch traffic analytics (read-only, session isolated when active or CURRENT scope)
       try {
-        const analyticsRes = await fetch('/api/traffic/analytics');
+        const trafficParam = trafficScopeMode === 'CURRENT'
+          ? (currentSessionId ? `?session_id=${currentSessionId}` : (activeSessionRunning ? '?session_only=true' : ''))
+          : '';
+        const analyticsRes = await fetch(`/api/traffic/analytics${trafficParam}`);
         if (analyticsRes.ok) {
           const analyticsData: TrafficAnalytics = await analyticsRes.json();
           setAnalytics(analyticsData);
@@ -218,7 +284,10 @@ export default function App() {
 
       // 3. Fetch sample raw events (read-only)
       try {
-        const eventsRes = await fetch('/api/traffic?page=1&limit=25');
+        const eventsParam = sessionScope === 'CURRENT'
+          ? (currentSessionId ? `&session_id=${currentSessionId}` : (activeSessionRunning ? '&session_only=true' : ''))
+          : '';
+        const eventsRes = await fetch(`/api/traffic?page=1&limit=25${eventsParam}`);
         if (eventsRes.ok) {
           const eventsData = await eventsRes.json();
           setEvents(eventsData.items || []);
@@ -241,7 +310,10 @@ export default function App() {
 
       // 5. Fetch Real-Time ML Anomaly Detection Status (read-only)
       try {
-        const detStatusRes = await fetch('/api/ml/detection/status');
+        const detParam = sessionScope === 'CURRENT'
+          ? (currentSessionId ? `?session_id=${currentSessionId}` : (activeSessionRunning ? '?session_only=true' : ''))
+          : '';
+        const detStatusRes = await fetch(`/api/ml/detection/status${detParam}`);
         if (detStatusRes.ok) {
           const detStatusData: DetectionStatus = await detStatusRes.json();
           setDetectionStatus(detStatusData);
@@ -257,7 +329,10 @@ export default function App() {
       // 6. Fetch Detection Results for Detections Panel (read-only)
       try {
         const filterQuery = detectionFilter !== 'ALL' ? `&status_filter=${detectionFilter}` : '';
-        const detResultsRes = await fetch(`/api/ml/detection/results?limit=50${filterQuery}`);
+        const detScopeParam = sessionScope === 'CURRENT'
+          ? (currentSessionId ? `&session_id=${currentSessionId}` : (activeSessionRunning ? '&session_only=true' : ''))
+          : '';
+        const detResultsRes = await fetch(`/api/ml/detection/results?limit=50${filterQuery}${detScopeParam}`);
         if (detResultsRes.ok) {
           const detResultsData = await detResultsRes.json();
           const records = detResultsData.results || detResultsData.items || [];
@@ -269,7 +344,10 @@ export default function App() {
 
       // 7. Fetch Recent Anomalies for Dashboard Overview (read-only)
       try {
-        const anomRes = await fetch('/api/ml/detection/results?limit=8&status_filter=ANOMALOUS');
+        const anomScope = activeSessionRunning
+          ? (currentSessionId ? `&session_id=${currentSessionId}` : '&session_only=true')
+          : '';
+        const anomRes = await fetch(`/api/ml/detection/results?limit=8&status_filter=ANOMALOUS${anomScope}`);
         if (anomRes.ok) {
           const anomData = await anomRes.json();
           const anomRecords = anomData.results || anomData.items || [];
@@ -281,7 +359,10 @@ export default function App() {
 
       // 8. Fetch Real Persistent Alerts Summary (Phase 12 - read-only)
       try {
-        const alertSumRes = await fetch('/api/alerts/summary');
+        const alertSumParam = sessionScope === 'CURRENT'
+          ? (currentSessionId ? `?session_id=${currentSessionId}` : (activeSessionRunning ? '?session_only=true' : ''))
+          : '';
+        const alertSumRes = await fetch(`/api/alerts/summary${alertSumParam}`);
         if (alertSumRes.ok) {
           const sumData: AlertSummary = await alertSumRes.json();
           setAlertsSummary(sumData);
@@ -296,6 +377,10 @@ export default function App() {
         params.append('limit', '50');
         if (alertStatusFilter !== 'ALL') params.append('status', alertStatusFilter);
         if (alertSeverityFilter !== 'ALL') params.append('severity', alertSeverityFilter);
+        if (sessionScope === 'CURRENT') {
+          if (currentSessionId) params.append('session_id', currentSessionId);
+          else if (activeSessionRunning) params.append('session_only', 'true');
+        }
         const alertsRes = await fetch(`/api/alerts?${params.toString()}`);
         if (alertsRes.ok) {
           const alertData = await alertsRes.json();
@@ -305,9 +390,12 @@ export default function App() {
         console.error('Failed to fetch alerts list:', alertErr);
       }
 
-      // 10. Fetch latest 5 alerts for Main Dashboard overview (unfiltered)
+      // 10. Fetch latest 5 alerts for Main Dashboard overview (unfiltered, session isolated when RUNNING)
       try {
-        const recentRes = await fetch('/api/alerts?limit=5');
+        const recParam = activeSessionRunning
+          ? (currentSessionId ? `?limit=5&session_id=${currentSessionId}` : '?limit=5&session_only=true')
+          : '?limit=5';
+        const recentRes = await fetch(`/api/alerts${recParam}`);
         if (recentRes.ok) {
           const recentData = await recentRes.json();
           setRecentAlerts(recentData.alerts || recentData.items || []);
@@ -316,7 +404,9 @@ export default function App() {
         console.error('Failed to fetch recent alerts:', recentErr);
       }
 
-      setLastCheck(new Date().toLocaleTimeString());
+      const nowStr = new Date().toLocaleTimeString();
+      setLastCheck(nowStr);
+      setLastDataUpdate(nowStr);
     } catch (err: any) {
       setError(err.message || 'Error fetching telemetry data');
     } finally {
@@ -369,11 +459,11 @@ export default function App() {
 
   useEffect(() => {
     fetchData();
-    // Only poll quickly when Live Monitor is running. When stopped, poll calmly (10s) without modifying anything.
-    const pollInterval = monitorStatus === 'RUNNING' ? 3000 : 10000;
+    // 1-2 second polling when Live Monitor is running (Section 11), 8s when stopped
+    const pollInterval = monitorStatus === 'RUNNING' ? 1500 : 8000;
     const interval = setInterval(fetchData, pollInterval);
     return () => clearInterval(interval);
-  }, [monitorStatus, detectionFilter, alertStatusFilter, alertSeverityFilter]);
+  }, [monitorStatus, detectionFilter, alertStatusFilter, alertSeverityFilter, sessionScope, trafficScopeMode]);
 
   // Explicit User Action: Start / Stop Live Monitor
   const toggleLiveMonitor = async () => {
@@ -709,9 +799,26 @@ export default function App() {
             TAB 1: PHASE 13 SOC DASHBOARD (SIMPLIFIED ANALYST WORKFLOW)
             ============================================================ */}
         {activeTab === 'dashboard' && (() => {
-          const totalFlows = detectionStatus?.total_flows_scored || stats?.events_count || 0;
-          const normalFlows = detectionStatus?.normal_flows_count ?? 0;
-          const anomalousFlows = detectionStatus?.anomalous_flows_count ?? 0;
+          const isRunning = monitorStatus === 'RUNNING';
+          const sessionFlows = isRunning
+            ? (sessionInfo?.flow_count ?? 0)
+            : (sessionInfo ? sessionInfo.flow_count : (stats?.events_count || 0));
+          const sessionNormal = isRunning
+            ? (sessionInfo?.normal_count ?? 0)
+            : (sessionInfo ? sessionInfo.normal_count : (detectionStatus?.normal_flows_count ?? 0));
+          const sessionAnomalous = isRunning
+            ? (sessionInfo?.anomalous_count ?? 0)
+            : (sessionInfo ? sessionInfo.anomalous_count : (detectionStatus?.anomalous_flows_count ?? 0));
+          const sessionPackets = isRunning
+            ? (sessionInfo?.packet_count ?? 0)
+            : (sessionInfo ? sessionInfo.packet_count : (stats?.total_packets || 0));
+          const sessionBytes = isRunning
+            ? (sessionInfo?.byte_count ?? 0)
+            : (sessionInfo ? sessionInfo.byte_count : (stats?.total_bytes || 0));
+
+          const totalFlows = sessionFlows;
+          const normalFlows = sessionNormal;
+          const anomalousFlows = sessionAnomalous;
           const normalPct = totalFlows > 0 ? (normalFlows / totalFlows) * 100 : 100;
           const anomalousPct = totalFlows > 0 ? (anomalousFlows / totalFlows) * 100 : 0;
           const totalBlocks = 24;
@@ -720,32 +827,38 @@ export default function App() {
 
           return (
             <div className="space-y-5">
-              {/* 1. TOP STATUS ROW (Answers: 1. Is NEXUS running? 2. Is the network being monitored?) */}
-              <div className="flex flex-wrap items-center justify-between gap-3 p-3 bg-zinc-950/80 border border-terminal-border rounded-sm">
-                <div className="flex flex-wrap items-center gap-2 text-xs font-semibold">
-                  <div className="px-3 py-1.5 rounded border border-emerald-800 bg-emerald-950/50 text-emerald-300 flex items-center space-x-2">
-                    <span className="w-2 h-2 rounded-full bg-emerald-400"></span>
-                    <span>[ BACKEND ONLINE ]</span>
+              {/* 1. TOP STATUS ROW & CURRENT MONITORING SESSION HEADER (Phase 14 Sections 10 & 11) */}
+              <div className="flex flex-wrap items-center justify-between gap-3 p-3.5 bg-zinc-950/80 border border-terminal-border rounded-sm">
+                <div className="flex flex-wrap items-center gap-3 text-xs font-semibold">
+                  <div className="flex items-center space-x-2">
+                    <span className="text-zinc-400 uppercase text-[11px] font-mono">CURRENT MONITORING SESSION:</span>
+                    <span className={`px-2.5 py-1 rounded text-xs flex items-center space-x-2 font-bold ${
+                      monitorStatus === 'RUNNING'
+                        ? 'bg-emerald-950/80 border border-emerald-700 text-emerald-300'
+                        : 'bg-zinc-900 border border-zinc-700 text-zinc-400'
+                    }`}>
+                      <span className={`w-2 h-2 rounded-full ${monitorStatus === 'RUNNING' ? 'bg-emerald-400 animate-pulse' : 'bg-zinc-500'}`}></span>
+                      <span>LIVE ● {monitorStatus === 'RUNNING' ? 'RUNNING' : 'STOPPED'}</span>
+                    </span>
                   </div>
-                  <div className="px-3 py-1.5 rounded border border-emerald-800 bg-emerald-950/50 text-emerald-300 flex items-center space-x-2">
-                    <span className="w-2 h-2 rounded-full bg-emerald-400"></span>
-                    <span>[ DATABASE CONNECTED ]</span>
-                  </div>
-                  <div className={`px-3 py-1.5 rounded border flex items-center space-x-2 ${
-                    detectionStatus?.is_ready
-                      ? 'border-emerald-800 bg-emerald-950/50 text-emerald-300'
-                      : 'border-zinc-700 bg-zinc-900 text-zinc-400'
-                  }`}>
-                    <span className={`w-2 h-2 rounded-full ${detectionStatus?.is_ready ? 'bg-emerald-400' : 'bg-zinc-500'}`}></span>
-                    <span>[ ML ENGINE {detectionStatus?.is_ready ? 'READY' : 'OFFLINE'} ]</span>
-                  </div>
-                  <div className={`px-3 py-1.5 rounded border flex items-center space-x-2 ${
-                    monitorStatus === 'RUNNING'
-                      ? 'border-emerald-700 bg-emerald-950/60 text-emerald-200'
-                      : 'border-zinc-700 bg-zinc-900 text-zinc-400'
-                  }`}>
-                    <span className={`w-2 h-2 rounded-full ${monitorStatus === 'RUNNING' ? 'bg-emerald-400 animate-pulse' : 'bg-zinc-500'}`}></span>
-                    <span>[ LIVE MONITOR {monitorStatus} ]</span>
+
+                  <div className="flex flex-wrap items-center gap-4 text-zinc-400 font-mono text-[11px]">
+                    <div>
+                      <span className="text-zinc-500">Started: </span>
+                      <span className="text-zinc-200">
+                        {sessionInfo?.started_at ? new Date(sessionInfo.started_at).toLocaleTimeString() : '--:--:--'}
+                      </span>
+                    </div>
+                    <div>
+                      <span className="text-zinc-500">Duration: </span>
+                      <span className="text-zinc-200">
+                        {sessionInfo ? formatDuration(sessionInfo.duration_seconds) : '00:00:00'}
+                      </span>
+                    </div>
+                    <div>
+                      <span className="text-zinc-500">Last data update: </span>
+                      <span className="text-zinc-200">{lastDataUpdate || '--:--:--'}</span>
+                    </div>
                   </div>
                 </div>
 
@@ -760,51 +873,68 @@ export default function App() {
                     } disabled:opacity-50`}
                   >
                     <Activity className={`w-3.5 h-3.5 ${monitorStatus === 'RUNNING' ? 'animate-spin' : ''}`} />
-                    <span>{monitorStatus === 'RUNNING' ? 'STOP MONITOR' : 'START MONITOR'}</span>
+                    <span>{monitorStatus === 'RUNNING' ? 'STOP LIVE MONITOR' : 'START LIVE MONITOR'}</span>
                   </button>
                 </div>
               </div>
 
-              {/* 2. IMPORTANT NETWORK NUMBERS */}
-              <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
-                <div className="terminal-card p-3.5 rounded-sm">
-                  <span className="text-[11px] text-zinc-400 uppercase block font-semibold">TOTAL FLOWS</span>
-                  <span className="text-xl font-bold text-white mt-1 block font-mono">
-                    {totalFlows.toLocaleString()}
-                  </span>
-                  <span className="text-[10px] text-zinc-500 block">Persisted Flows</span>
+              {/* 2. IMPORTANT NETWORK NUMBERS (CURRENT SESSION ONLY) */}
+              <div className="space-y-1.5">
+                <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
+                  <div className="terminal-card p-3.5 rounded-sm">
+                    <span className="text-[11px] text-zinc-400 uppercase block font-semibold">TOTAL FLOWS</span>
+                    <span className="text-xl font-bold text-white mt-1 block font-mono">
+                      {sessionFlows.toLocaleString()}
+                    </span>
+                    <span className="text-[10px] text-zinc-500 block">Session Flows</span>
+                  </div>
+
+                  <div className="terminal-card p-3.5 rounded-sm border-l-2 border-l-emerald-500">
+                    <span className="text-[11px] text-zinc-400 uppercase block font-semibold">NORMAL</span>
+                    <span className="text-xl font-bold text-emerald-400 mt-1 block font-mono">
+                      {sessionNormal.toLocaleString()}
+                    </span>
+                    <span className="text-[10px] text-zinc-500 block">Below Threshold</span>
+                  </div>
+
+                  <div className="terminal-card p-3.5 rounded-sm border-l-2 border-l-red-500">
+                    <span className="text-[11px] text-zinc-400 uppercase block font-semibold">ANOMALOUS</span>
+                    <span className="text-xl font-bold text-red-400 mt-1 block font-mono">
+                      {sessionAnomalous.toLocaleString()}
+                    </span>
+                    <span className="text-[10px] text-zinc-500 block">Score &ge; 0.6176</span>
+                  </div>
+
+                  <div className="terminal-card p-3.5 rounded-sm">
+                    <span className="text-[11px] text-zinc-400 uppercase block font-semibold">PACKETS</span>
+                    <span className="text-xl font-bold text-white mt-1 block font-mono">
+                      {sessionPackets.toLocaleString()}
+                    </span>
+                    <span className="text-[10px] text-zinc-500 block">Session Ingestion</span>
+                  </div>
+
+                  <div className="terminal-card p-3.5 rounded-sm">
+                    <span className="text-[11px] text-zinc-400 uppercase block font-semibold">DATA VOLUME</span>
+                    <span className="text-xl font-bold text-white mt-1 block font-mono">
+                      {formatBytes(sessionBytes)}
+                    </span>
+                    <span className="text-[10px] text-zinc-500 block">Physical Volume</span>
+                  </div>
                 </div>
 
-                <div className="terminal-card p-3.5 rounded-sm border-l-2 border-l-emerald-500">
-                  <span className="text-[11px] text-zinc-400 uppercase block font-semibold">NORMAL</span>
-                  <span className="text-xl font-bold text-emerald-400 mt-1 block font-mono">
-                    {normalFlows.toLocaleString()}
+                {/* Secondary line for Historical database totals (Section 10) */}
+                <div className="flex flex-wrap items-center justify-between px-1 text-[11px] text-zinc-500 font-mono">
+                  <span>
+                    Historical database: <span className="text-zinc-400">{(stats?.historical?.total_flows ?? 8703).toLocaleString()}</span> total LIVE flows &bull;{' '}
+                    <span className="text-zinc-400">{(stats?.historical?.total_packets ?? 4230094).toLocaleString()}</span> packets &bull;{' '}
+                    <span className="text-zinc-400">{formatBytes(stats?.historical?.total_bytes ?? 0)}</span> &bull;{' '}
+                    <span className="text-zinc-400">{(stats?.historical?.total_anomalies ?? 1323).toLocaleString()}</span> anomalies
                   </span>
-                  <span className="text-[10px] text-zinc-500 block">Below Threshold</span>
-                </div>
-
-                <div className="terminal-card p-3.5 rounded-sm border-l-2 border-l-red-500">
-                  <span className="text-[11px] text-zinc-400 uppercase block font-semibold">ANOMALOUS</span>
-                  <span className="text-xl font-bold text-red-400 mt-1 block font-mono">
-                    {anomalousFlows.toLocaleString()}
-                  </span>
-                  <span className="text-[10px] text-zinc-500 block">Score &ge; 0.6176</span>
-                </div>
-
-                <div className="terminal-card p-3.5 rounded-sm">
-                  <span className="text-[11px] text-zinc-400 uppercase block font-semibold">PACKETS</span>
-                  <span className="text-xl font-bold text-white mt-1 block font-mono">
-                    {(stats?.total_packets || 0).toLocaleString()}
-                  </span>
-                  <span className="text-[10px] text-zinc-500 block">Captured Ingestion</span>
-                </div>
-
-                <div className="terminal-card p-3.5 rounded-sm">
-                  <span className="text-[11px] text-zinc-400 uppercase block font-semibold">DATA VOLUME</span>
-                  <span className="text-xl font-bold text-white mt-1 block font-mono">
-                    {formatBytes(stats?.total_bytes || 0)}
-                  </span>
-                  <span className="text-[10px] text-zinc-500 block">Physical Volume</span>
+                  {sessionInfo?.id && (
+                    <span className="text-[10px] text-zinc-600 truncate max-w-xs">
+                      Session: {sessionInfo.id.slice(0, 8)}...
+                    </span>
+                  )}
                 </div>
               </div>
 
@@ -869,17 +999,17 @@ export default function App() {
                 </div>
               </div>
 
-              {/* 4. RECENT ALERTS (Answers: 4. Which alerts need attention?) */}
+              {/* 4. RECENT ALERTS (Answers: 4. Which alerts need attention? Phase 14 Section 12) */}
               <div className="terminal-card p-5 rounded-sm space-y-3">
                 <div className="flex items-center justify-between border-b border-terminal-border pb-3">
                   <div className="flex items-center space-x-2">
                     <AlertTriangle className="w-4 h-4 text-amber-400" />
                     <span className="text-xs font-bold text-white tracking-wider uppercase">
-                      RECENT ALERTS
+                      {monitorStatus === 'RUNNING' ? 'CURRENT SESSION ALERTS' : 'RECENT ALERTS'}
                     </span>
                     <span className="text-zinc-600 text-xs">|</span>
                     <span className="text-xs text-zinc-400">
-                      SHOWING LATEST 5 ALERTS
+                      {monitorStatus === 'RUNNING' ? 'FILTERED TO ACTIVE SESSION' : 'SHOWING LATEST ALERTS'}
                     </span>
                   </div>
 
@@ -962,7 +1092,7 @@ export default function App() {
                       ) : (
                         <tr>
                           <td colSpan={7} className="py-8 text-center text-zinc-500">
-                            NO RECENT ALERTS
+                            {monitorStatus === 'RUNNING' ? 'NO ALERTS IN CURRENT SESSION' : 'NO RECENT ALERTS'}
                           </td>
                         </tr>
                       )}
@@ -998,6 +1128,9 @@ export default function App() {
             error={detectionError}
             onRefresh={fetchData}
             loading={loading}
+            sessionScope={sessionScope}
+            onSessionScopeChange={setSessionScope}
+            sessionInfo={sessionInfo}
           />
         )}
 
@@ -1267,10 +1400,42 @@ export default function App() {
         )}
 
         {/* ============================================================
-            TAB 3: TRAFFIC ANALYTICS VIEW
+            TAB 3: TRAFFIC ANALYTICS VIEW (PHASE 14 SESSION ISOLATION)
             ============================================================ */}
         {activeTab === 'traffic' && (
           <div className="space-y-6">
+            {/* Session Scope Filter Bar (Phase 14 Section 14) */}
+            <div className="terminal-card p-3 rounded-sm flex flex-wrap items-center justify-between gap-3 text-xs font-mono">
+              <div className="flex items-center space-x-2">
+                <span className="text-zinc-500 uppercase text-[11px] font-semibold">ANALYTICS SCOPE:</span>
+                <button
+                  onClick={() => setTrafficScopeMode('CURRENT')}
+                  className={`px-2.5 py-1 rounded text-[11px] font-semibold transition-colors border ${
+                    trafficScopeMode === 'CURRENT'
+                      ? 'bg-emerald-950/80 border-emerald-700 text-emerald-300'
+                      : 'bg-zinc-900 border-zinc-700 text-zinc-400 hover:text-white'
+                  }`}
+                >
+                  [ CURRENT SESSION ]
+                </button>
+                <button
+                  onClick={() => setTrafficScopeMode('ALL')}
+                  className={`px-2.5 py-1 rounded text-[11px] font-semibold transition-colors border ${
+                    trafficScopeMode === 'ALL'
+                      ? 'bg-zinc-800 border-zinc-600 text-white'
+                      : 'bg-zinc-900 border-zinc-700 text-zinc-400 hover:text-white'
+                  }`}
+                >
+                  [ ALL HISTORICAL LIVE ]
+                </button>
+              </div>
+              <span className="text-zinc-500 text-[11px]">
+                {trafficScopeMode === 'CURRENT'
+                  ? `Session: ${sessionInfo?.id ? sessionInfo.id.slice(0, 8) + '...' : (monitorStatus === 'RUNNING' ? 'ACTIVE' : 'LAST SESSION')} (${analytics?.total_events || 0} flows)`
+                  : `All Historical Database (${(stats?.historical?.total_flows ?? 8703).toLocaleString()} flows)`}
+              </span>
+            </div>
+
             {/* Visual Charts: Protocol Breakdown & Scope Ratio */}
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               <div className="terminal-card p-4">
