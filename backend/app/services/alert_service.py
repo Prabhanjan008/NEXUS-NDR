@@ -8,7 +8,7 @@ from sqlalchemy.exc import IntegrityError
 from fastapi import HTTPException, status
 
 from app.core.database import SessionLocal
-from app.models.alert import Alert
+from app.models.alert import Alert, AlertAuditLog
 from app.models.network_event import NetworkEvent
 
 logger = logging.getLogger(__name__)
@@ -108,6 +108,20 @@ class AlertService:
             )
 
             db.add(alert)
+
+            # Record Phase 14 ALERT_CREATED audit entry
+            creation_audit = AlertAuditLog(
+                id=str(uuid.uuid4()),
+                alert_id=alert.id,
+                action="ALERT_CREATED",
+                previous_status="NONE",
+                new_status="OPEN",
+                timestamp=now,
+                model_version=model_version,
+                calibration_version=calibration_version,
+            )
+            db.add(creation_audit)
+
             db.commit()
             db.refresh(alert)
             logger.info(
@@ -135,7 +149,7 @@ class AlertService:
     def acknowledge_alert(self, alert_id: str, db: Optional[Session] = None) -> Alert:
         """
         Transitions an alert from OPEN to ACKNOWLEDGED.
-        Records acknowledged_at timestamp.
+        Records acknowledged_at timestamp and persistent audit log.
         """
         owns_session = False
         if db is None:
@@ -156,8 +170,22 @@ class AlertService:
                     detail=f"Invalid status transition: cannot acknowledge alert with status '{alert.status}'.",
                 )
 
+            previous_status = alert.status
+            now = datetime.utcnow()
             alert.status = "ACKNOWLEDGED"
-            alert.acknowledged_at = datetime.utcnow()
+            alert.acknowledged_at = now
+
+            audit_log = AlertAuditLog(
+                id=str(uuid.uuid4()),
+                alert_id=alert.id,
+                action="ACKNOWLEDGED",
+                previous_status=previous_status,
+                new_status="ACKNOWLEDGED",
+                timestamp=now,
+                model_version=alert.model_version,
+                calibration_version=alert.calibration_version,
+            )
+            db.add(audit_log)
             db.commit()
             db.refresh(alert)
             logger.info(f"[ALERT ACKNOWLEDGED] ID: {alert.id} at {alert.acknowledged_at}")
@@ -169,7 +197,7 @@ class AlertService:
     def resolve_alert(self, alert_id: str, db: Optional[Session] = None) -> Alert:
         """
         Transitions an alert from OPEN or ACKNOWLEDGED to RESOLVED.
-        Records resolved_at timestamp.
+        Records resolved_at timestamp and persistent audit log.
         """
         owns_session = False
         if db is None:
@@ -190,8 +218,22 @@ class AlertService:
                     detail=f"Invalid status transition: cannot resolve alert with status '{alert.status}'.",
                 )
 
+            previous_status = alert.status
+            now = datetime.utcnow()
             alert.status = "RESOLVED"
-            alert.resolved_at = datetime.utcnow()
+            alert.resolved_at = now
+
+            audit_log = AlertAuditLog(
+                id=str(uuid.uuid4()),
+                alert_id=alert.id,
+                action="RESOLVED",
+                previous_status=previous_status,
+                new_status="RESOLVED",
+                timestamp=now,
+                model_version=alert.model_version,
+                calibration_version=alert.calibration_version,
+            )
+            db.add(audit_log)
             db.commit()
             db.refresh(alert)
             logger.info(f"[ALERT RESOLVED] ID: {alert.id} at {alert.resolved_at}")
@@ -203,7 +245,7 @@ class AlertService:
     def reopen_alert(self, alert_id: str, db: Optional[Session] = None) -> Alert:
         """
         Transitions an alert from ACKNOWLEDGED or RESOLVED back to OPEN.
-        Clears acknowledged_at / resolved_at timestamps.
+        Clears acknowledged_at / resolved_at timestamps and records persistent audit log.
         """
         owns_session = False
         if db is None:
@@ -224,9 +266,23 @@ class AlertService:
                     detail=f"Invalid status transition: cannot reopen alert with status '{alert.status}'.",
                 )
 
+            previous_status = alert.status
+            now = datetime.utcnow()
             alert.status = "OPEN"
             alert.acknowledged_at = None
             alert.resolved_at = None
+
+            audit_log = AlertAuditLog(
+                id=str(uuid.uuid4()),
+                alert_id=alert.id,
+                action="REOPENED",
+                previous_status=previous_status,
+                new_status="OPEN",
+                timestamp=now,
+                model_version=alert.model_version,
+                calibration_version=alert.calibration_version,
+            )
+            db.add(audit_log)
             db.commit()
             db.refresh(alert)
             logger.info(f"[ALERT REOPENED] ID: {alert.id} reset to OPEN")
@@ -513,6 +569,19 @@ class AlertService:
                     resolved_at=None,
                 )
                 db.add(alert)
+
+                audit_log = AlertAuditLog(
+                    id=str(uuid.uuid4()),
+                    alert_id=alert.id,
+                    action="ALERT_CREATED",
+                    previous_status="NONE",
+                    new_status="OPEN",
+                    timestamp=alert.created_at,
+                    model_version=calib.model_version,
+                    calibration_version=calib.calibration_version,
+                )
+                db.add(audit_log)
+
                 created_count += 1
 
             if created_count > 0:
@@ -524,6 +593,204 @@ class AlertService:
             db.rollback()
             logger.error(f"[ALERT SYNC] Error syncing unalerted anomalies: {e}")
             return 0
+        finally:
+            if owns_session:
+                db.close()
+
+    def get_alert_evidence(self, alert_id: str, db: Optional[Session] = None) -> Optional[Dict[str, Any]]:
+        """
+        Returns the complete evidence package for a single persisted real alert (Phase 14).
+        Includes:
+        - ALERT INFORMATION (id, event_id, timestamp, severity, status)
+        - NETWORK FLOW (source_ip, source_port, destination_ip, destination_port, protocol, traffic_scope)
+        - FLOW METRICS (packet_count, byte_count, duration, packets_per_sec, bytes_per_sec)
+        - ML EVIDENCE (anomaly_score, threshold, score_difference, difference, model_version, calibration_version)
+        - EXPLANATION (objective backend-generated explanation)
+        - SOURCE (source_type = 'LIVE')
+        All values are sourced directly from authoritative database records.
+        """
+        owns_session = False
+        if db is None:
+            db = SessionLocal()
+            owns_session = True
+
+        try:
+            row = (
+                db.query(Alert, NetworkEvent)
+                .join(NetworkEvent, Alert.event_id == NetworkEvent.id)
+                .filter(Alert.id == alert_id)
+                .first()
+            )
+            if not row:
+                return None
+
+            alert, event = row
+
+            score_diff = round(alert.anomaly_score - alert.threshold, 4)
+            diff_str = f"+{score_diff:.4f}" if score_diff >= 0 else f"{score_diff:.4f}"
+            objective_explanation = (
+                f"Statistical outlier identified by {alert.model_version}. "
+                f"Continuous anomaly score of {alert.anomaly_score:.4f} exceeds calibrated baseline threshold {alert.threshold:.4f} "
+                f"(delta: {diff_str}). "
+                f"Observed 5-tuple flow ({event.source_ip}:{event.source_port} -> {event.destination_ip}:{event.destination_port}, "
+                f"{event.protocol} {event.traffic_scope}) demonstrated unusual distribution in feature space "
+                f"({event.packet_count} packets, {event.byte_count} bytes, duration {event.duration}s)."
+            )
+
+            ts_iso = event.timestamp.isoformat() if event.timestamp else alert.created_at.isoformat()
+
+            return {
+                # Top-level flattened properties
+                "alert_id": alert.id,
+                "event_id": alert.event_id,
+                "timestamp": ts_iso,
+                "severity": alert.severity,
+                "status": alert.status,
+                "source_ip": event.source_ip,
+                "source_port": event.source_port,
+                "destination_ip": event.destination_ip,
+                "destination_port": event.destination_port,
+                "protocol": event.protocol,
+                "traffic_scope": event.traffic_scope,
+                "packet_count": event.packet_count,
+                "byte_count": event.byte_count,
+                "duration": event.duration,
+                "packets_per_sec": event.packets_per_sec,
+                "bytes_per_sec": event.bytes_per_sec,
+                "anomaly_score": alert.anomaly_score,
+                "threshold": alert.threshold,
+                "score_difference": score_diff,
+                "difference": diff_str,
+                "model_version": alert.model_version,
+                "calibration_version": alert.calibration_version,
+                "explanation": objective_explanation,
+                "objective_explanation": objective_explanation,
+                "source_type": event.source_type,
+
+                # Structured sections per SOC specification
+                "alert": {
+                    "alert_id": alert.id,
+                    "event_id": alert.event_id,
+                    "timestamp": ts_iso,
+                    "severity": alert.severity,
+                    "status": alert.status,
+                    "created_at": alert.created_at.isoformat() if alert.created_at else None,
+                },
+                "network_flow": {
+                    "source_ip": event.source_ip,
+                    "source_port": event.source_port,
+                    "destination_ip": event.destination_ip,
+                    "destination_port": event.destination_port,
+                    "protocol": event.protocol,
+                    "traffic_scope": event.traffic_scope,
+                },
+                "flow_metrics": {
+                    "packet_count": event.packet_count,
+                    "byte_count": event.byte_count,
+                    "duration": event.duration,
+                    "packets_per_sec": event.packets_per_sec,
+                    "bytes_per_sec": event.bytes_per_sec,
+                },
+                "ml_evidence": {
+                    "anomaly_score": alert.anomaly_score,
+                    "threshold": alert.threshold,
+                    "score_difference": score_diff,
+                    "difference": diff_str,
+                    "model_version": alert.model_version,
+                    "calibration_version": alert.calibration_version,
+                },
+            }
+        finally:
+            if owns_session:
+                db.close()
+
+    def get_alert_history(self, alert_id: str, db: Optional[Session] = None) -> Optional[Dict[str, Any]]:
+        """
+        Returns the persistent chronological audit history for an alert (Phase 14).
+        Ordering: chronological ascending (oldest to newest: ALERT_CREATED -> ACKNOWLEDGED -> RESOLVED -> REOPENED).
+        """
+        owns_session = False
+        if db is None:
+            db = SessionLocal()
+            owns_session = True
+
+        try:
+            alert = db.query(Alert).filter(Alert.id == alert_id).first()
+            if not alert:
+                return None
+
+            logs = (
+                db.query(AlertAuditLog)
+                .filter(AlertAuditLog.alert_id == alert_id)
+                .order_by(AlertAuditLog.timestamp.asc())
+                .all()
+            )
+
+            # Auto-heal / initialize initial ALERT_CREATED entry for pre-Phase-14 records if missing
+            if not logs:
+                initial_entry = AlertAuditLog(
+                    id=str(uuid.uuid4()),
+                    alert_id=alert.id,
+                    action="ALERT_CREATED",
+                    previous_status="NONE",
+                    new_status="OPEN",
+                    timestamp=alert.created_at,
+                    model_version=alert.model_version,
+                    calibration_version=alert.calibration_version,
+                )
+                db.add(initial_entry)
+                if alert.acknowledged_at:
+                    ack_entry = AlertAuditLog(
+                        id=str(uuid.uuid4()),
+                        alert_id=alert.id,
+                        action="ACKNOWLEDGED",
+                        previous_status="OPEN",
+                        new_status="ACKNOWLEDGED",
+                        timestamp=alert.acknowledged_at,
+                        model_version=alert.model_version,
+                        calibration_version=alert.calibration_version,
+                    )
+                    db.add(ack_entry)
+                if alert.resolved_at:
+                    res_entry = AlertAuditLog(
+                        id=str(uuid.uuid4()),
+                        alert_id=alert.id,
+                        action="RESOLVED",
+                        previous_status="ACKNOWLEDGED" if alert.acknowledged_at else "OPEN",
+                        new_status="RESOLVED",
+                        timestamp=alert.resolved_at,
+                        model_version=alert.model_version,
+                        calibration_version=alert.calibration_version,
+                    )
+                    db.add(res_entry)
+                db.commit()
+
+                logs = (
+                    db.query(AlertAuditLog)
+                    .filter(AlertAuditLog.alert_id == alert_id)
+                    .order_by(AlertAuditLog.timestamp.asc())
+                    .all()
+                )
+
+            history_list = []
+            for log in logs:
+                history_list.append({
+                    "id": log.id,
+                    "alert_id": log.alert_id,
+                    "action": log.action,
+                    "previous_status": log.previous_status,
+                    "new_status": log.new_status,
+                    "timestamp": log.timestamp.isoformat() if log.timestamp else None,
+                    "model_version": log.model_version,
+                    "calibration_version": log.calibration_version,
+                })
+
+            return {
+                "alert_id": alert.id,
+                "ordering": "chronological_asc",
+                "total_records": len(history_list),
+                "history": history_list,
+            }
         finally:
             if owns_session:
                 db.close()

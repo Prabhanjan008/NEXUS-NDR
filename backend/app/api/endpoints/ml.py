@@ -545,6 +545,52 @@ def get_alert_details(alert_id: str, db: Session = Depends(get_db)) -> Dict[str,
         )
 
 
+@router.get("/alerts/{alert_id}/evidence")
+def get_alert_evidence(alert_id: str, db: Session = Depends(get_db)) -> Dict[str, Any]:
+    """
+    Returns complete evidence package for one persisted alert (Phase 14).
+    """
+    from app.services.alert_service import alert_service
+    try:
+        evidence = alert_service.get_alert_evidence(alert_id=alert_id, db=db)
+        if not evidence:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail=f"Alert '{alert_id}' not found.",
+            )
+        return evidence
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"Failed to fetch alert evidence: {str(e)}",
+        )
+
+
+@router.get("/alerts/{alert_id}/history")
+def get_alert_history(alert_id: str, db: Session = Depends(get_db)) -> Dict[str, Any]:
+    """
+    Returns chronological audit history for an alert (Phase 14).
+    """
+    from app.services.alert_service import alert_service
+    try:
+        history = alert_service.get_alert_history(alert_id=alert_id, db=db)
+        if not history:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail=f"Alert '{alert_id}' not found.",
+            )
+        return history
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"Failed to fetch alert history: {str(e)}",
+        )
+
+
 @router.post("/alerts/{alert_id}/acknowledge")
 def acknowledge_alert(alert_id: str, db: Session = Depends(get_db)) -> Dict[str, Any]:
     """

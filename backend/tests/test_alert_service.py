@@ -26,7 +26,7 @@ from app.main import app
 from app.core.database import SessionLocal
 from app.models.network_event import NetworkEvent
 from app.models.device import Device
-from app.models.alert import Alert
+from app.models.alert import Alert, AlertAuditLog
 from app.services.alert_service import alert_service, calculate_severity
 from app.services.realtime_detection_service import realtime_detection_service
 
@@ -933,6 +933,750 @@ def test_phase12_stopped_monitor_gating():
         assert after_alert_count == initial_alert_count
     finally:
         db.close()
+
+
+# ============================================================================
+# PHASE 14: SOC RESPONSE, EVIDENCE & AUDIT TRAIL AUTOMATED TESTS
+# ============================================================================
+
+def test_phase14_1_alert_evidence_endpoint():
+    """
+    Phase 14 Test 1: Alert evidence endpoint (GET /api/alerts/{id}/evidence)
+    Returns complete evidence package for a persisted alert.
+    """
+    db = SessionLocal()
+    try:
+        event_id = str(uuid.uuid4())
+        dev = get_or_create_device(db, "192.168.1.210")
+        live_event = NetworkEvent(
+            id=event_id,
+            source_device_id=dev.id,
+            timestamp=datetime.utcnow(),
+            source_ip="192.168.1.210",
+            destination_ip="203.0.113.50",
+            source_port=49555,
+            destination_port=443,
+            protocol="TCP",
+            packet_count=145,
+            byte_count=98000,
+            duration=1.45,
+            duration_ms=1450.0,
+            packets_per_sec=100.0,
+            bytes_per_sec=67586.2,
+            traffic_scope="EXTERNAL",
+            is_external=True,
+            source_type="LIVE",
+        )
+        db.add(live_event)
+        db.commit()
+
+        alert = alert_service.create_alert_for_event(
+            event=live_event,
+            anomaly_score=0.7250,
+            threshold=0.6176,
+            db=db,
+        )
+        assert alert is not None
+        alert_id = alert.id
+
+        # Call GET /api/alerts/{alert_id}/evidence
+        res = client.get(f"/api/alerts/{alert_id}/evidence")
+        assert res.status_code == 200
+        data = res.json()
+
+        # Verify ALERT INFORMATION
+        assert data["alert_id"] == alert_id
+        assert data["event_id"] == event_id
+        assert data["severity"] == "CRITICAL"
+        assert data["status"] == "OPEN"
+        assert "timestamp" in data
+
+        # Verify NETWORK FLOW
+        assert data["source_ip"] == "192.168.1.210"
+        assert data["source_port"] == 49555
+        assert data["destination_ip"] == "203.0.113.50"
+        assert data["destination_port"] == 443
+        assert data["protocol"] == "TCP"
+        assert data["traffic_scope"] == "EXTERNAL"
+
+        # Verify FLOW METRICS
+        assert data["packet_count"] == 145
+        assert data["byte_count"] == 98000
+        assert data["duration"] == 1.45
+        assert data["packets_per_sec"] == 100.0
+        assert data["bytes_per_sec"] == 67586.2
+
+        # Verify ML EVIDENCE
+        assert data["anomaly_score"] == 0.7250
+        assert data["threshold"] == 0.6176
+        assert round(data["score_difference"], 4) == round(0.7250 - 0.6176, 4)
+        assert data["model_version"] == "iso_forest_v1"
+        assert data["calibration_version"] == "calibration_v1"
+
+        # Verify EXPLANATION & SOURCE
+        assert "objective_explanation" in data
+        assert "Statistical outlier" in data["objective_explanation"]
+        assert data["source_type"] == "LIVE"
+
+        # Verify structured sections
+        assert "alert" in data
+        assert "network_flow" in data
+        assert "flow_metrics" in data
+        assert "ml_evidence" in data
+
+        # 404 check for nonexistent alert
+        fake_id = str(uuid.uuid4())
+        res_404 = client.get(f"/api/alerts/{fake_id}/evidence")
+        assert res_404.status_code == 404
+
+    finally:
+        db.close()
+
+
+def test_phase14_2_alert_history_endpoint():
+    """
+    Phase 14 Test 2: Alert history endpoint (GET /api/alerts/{id}/history)
+    Returns chronological audit history for an alert.
+    """
+    db = SessionLocal()
+    try:
+        event_id = str(uuid.uuid4())
+        dev = get_or_create_device(db, "192.168.1.211")
+        live_event = NetworkEvent(
+            id=event_id,
+            source_device_id=dev.id,
+            timestamp=datetime.utcnow(),
+            source_ip="192.168.1.211",
+            destination_ip="203.0.113.51",
+            source_port=49556,
+            destination_port=443,
+            protocol="TCP",
+            packet_count=80,
+            byte_count=50000,
+            duration=1.0,
+            duration_ms=1000.0,
+            packets_per_sec=80.0,
+            bytes_per_sec=50000.0,
+            traffic_scope="EXTERNAL",
+            is_external=True,
+            source_type="LIVE",
+        )
+        db.add(live_event)
+        db.commit()
+
+        alert = alert_service.create_alert_for_event(
+            event=live_event,
+            anomaly_score=0.6600,
+            threshold=0.6176,
+            db=db,
+        )
+        alert_id = alert.id
+
+        res = client.get(f"/api/alerts/{alert_id}/history")
+        assert res.status_code == 200
+        data = res.json()
+        assert data["alert_id"] == alert_id
+        assert data["ordering"] == "chronological_asc"
+        assert "history" in data
+        assert len(data["history"]) >= 1
+
+        first_entry = data["history"][0]
+        assert first_entry["action"] == "ALERT_CREATED"
+        assert first_entry["previous_status"] == "NONE"
+        assert first_entry["new_status"] == "OPEN"
+
+        # 404 check
+        res_404 = client.get(f"/api/alerts/{uuid.uuid4()}/history")
+        assert res_404.status_code == 404
+
+    finally:
+        db.close()
+
+
+def test_phase14_3_alert_created_audit_entry():
+    """
+    Phase 14 Test 3: ALERT_CREATED audit entry
+    When a real anomalous LIVE flow creates a new alert:
+    create ACTION: ALERT_CREATED, previous_status: NONE, new_status: OPEN.
+    """
+    db = SessionLocal()
+    try:
+        event_id = str(uuid.uuid4())
+        dev = get_or_create_device(db, "192.168.1.212")
+        live_event = NetworkEvent(
+            id=event_id,
+            source_device_id=dev.id,
+            timestamp=datetime.utcnow(),
+            source_ip="192.168.1.212",
+            destination_ip="203.0.113.52",
+            source_port=49557,
+            destination_port=443,
+            protocol="TCP",
+            packet_count=100,
+            byte_count=70000,
+            duration=1.2,
+            duration_ms=1200.0,
+            packets_per_sec=83.3,
+            bytes_per_sec=58333.3,
+            traffic_scope="EXTERNAL",
+            is_external=True,
+            source_type="LIVE",
+        )
+        db.add(live_event)
+        db.commit()
+
+        alert = alert_service.create_alert_for_event(
+            event=live_event,
+            anomaly_score=0.6850,
+            threshold=0.6176,
+            db=db,
+        )
+        assert alert is not None
+
+        # Check audit entry in DB directly
+        audit_entry = (
+            db.query(AlertAuditLog)
+            .filter(AlertAuditLog.alert_id == alert.id)
+            .order_by(AlertAuditLog.timestamp.asc())
+            .first()
+        )
+        assert audit_entry is not None
+        assert audit_entry.action == "ALERT_CREATED"
+        assert audit_entry.previous_status == "NONE"
+        assert audit_entry.new_status == "OPEN"
+        assert audit_entry.model_version == "iso_forest_v1"
+        assert audit_entry.calibration_version == "calibration_v1"
+        assert isinstance(audit_entry.timestamp, datetime)
+
+    finally:
+        db.close()
+
+
+def test_phase14_4_acknowledged_audit_entry():
+    """
+    Phase 14 Test 4: ACKNOWLEDGED audit entry
+    When OPEN -> ACKNOWLEDGED:
+    create ACTION: ACKNOWLEDGED, previous_status: OPEN, new_status: ACKNOWLEDGED.
+    """
+    db = SessionLocal()
+    try:
+        event_id = str(uuid.uuid4())
+        dev = get_or_create_device(db, "192.168.1.213")
+        live_event = NetworkEvent(
+            id=event_id,
+            source_device_id=dev.id,
+            timestamp=datetime.utcnow(),
+            source_ip="192.168.1.213",
+            destination_ip="203.0.113.53",
+            source_port=49558,
+            destination_port=443,
+            protocol="TCP",
+            packet_count=110,
+            byte_count=75000,
+            duration=1.1,
+            duration_ms=1100.0,
+            packets_per_sec=100.0,
+            bytes_per_sec=68181.8,
+            traffic_scope="EXTERNAL",
+            is_external=True,
+            source_type="LIVE",
+        )
+        db.add(live_event)
+        db.commit()
+
+        alert = alert_service.create_alert_for_event(
+            event=live_event,
+            anomaly_score=0.6700,
+            threshold=0.6176,
+            db=db,
+        )
+
+        # Transition to ACKNOWLEDGED
+        res_ack = client.post(f"/api/alerts/{alert.id}/acknowledge")
+        assert res_ack.status_code == 200
+
+        # Verify audit history
+        res_hist = client.get(f"/api/alerts/{alert.id}/history")
+        assert res_hist.status_code == 200
+        history = res_hist.json()["history"]
+        assert len(history) == 2
+
+        ack_log = history[1]
+        assert ack_log["action"] == "ACKNOWLEDGED"
+        assert ack_log["previous_status"] == "OPEN"
+        assert ack_log["new_status"] == "ACKNOWLEDGED"
+
+    finally:
+        db.close()
+
+
+def test_phase14_5_resolved_audit_entry():
+    """
+    Phase 14 Test 5: RESOLVED audit entry
+    When ACKNOWLEDGED -> RESOLVED:
+    create ACTION: RESOLVED, previous_status: ACKNOWLEDGED, new_status: RESOLVED.
+    """
+    db = SessionLocal()
+    try:
+        event_id = str(uuid.uuid4())
+        dev = get_or_create_device(db, "192.168.1.214")
+        live_event = NetworkEvent(
+            id=event_id,
+            source_device_id=dev.id,
+            timestamp=datetime.utcnow(),
+            source_ip="192.168.1.214",
+            destination_ip="203.0.113.54",
+            source_port=49559,
+            destination_port=443,
+            protocol="TCP",
+            packet_count=120,
+            byte_count=80000,
+            duration=1.2,
+            duration_ms=1200.0,
+            packets_per_sec=100.0,
+            bytes_per_sec=66666.7,
+            traffic_scope="EXTERNAL",
+            is_external=True,
+            source_type="LIVE",
+        )
+        db.add(live_event)
+        db.commit()
+
+        alert = alert_service.create_alert_for_event(
+            event=live_event,
+            anomaly_score=0.6750,
+            threshold=0.6176,
+            db=db,
+        )
+
+        # Transition OPEN -> ACKNOWLEDGED
+        client.post(f"/api/alerts/{alert.id}/acknowledge")
+        # Transition ACKNOWLEDGED -> RESOLVED
+        res_res = client.post(f"/api/alerts/{alert.id}/resolve")
+        assert res_res.status_code == 200
+
+        res_hist = client.get(f"/api/alerts/{alert.id}/history")
+        assert res_hist.status_code == 200
+        history = res_hist.json()["history"]
+        assert len(history) == 3
+
+        res_log = history[2]
+        assert res_log["action"] == "RESOLVED"
+        assert res_log["previous_status"] == "ACKNOWLEDGED"
+        assert res_log["new_status"] == "RESOLVED"
+
+    finally:
+        db.close()
+
+
+def test_phase14_6_reopened_audit_entry():
+    """
+    Phase 14 Test 6: REOPENED audit entry
+    When RESOLVED -> OPEN:
+    create ACTION: REOPENED, previous_status: RESOLVED, new_status: OPEN.
+    """
+    db = SessionLocal()
+    try:
+        event_id = str(uuid.uuid4())
+        dev = get_or_create_device(db, "192.168.1.215")
+        live_event = NetworkEvent(
+            id=event_id,
+            source_device_id=dev.id,
+            timestamp=datetime.utcnow(),
+            source_ip="192.168.1.215",
+            destination_ip="203.0.113.55",
+            source_port=49560,
+            destination_port=443,
+            protocol="TCP",
+            packet_count=130,
+            byte_count=85000,
+            duration=1.3,
+            duration_ms=1300.0,
+            packets_per_sec=100.0,
+            bytes_per_sec=65384.6,
+            traffic_scope="EXTERNAL",
+            is_external=True,
+            source_type="LIVE",
+        )
+        db.add(live_event)
+        db.commit()
+
+        alert = alert_service.create_alert_for_event(
+            event=live_event,
+            anomaly_score=0.6900,
+            threshold=0.6176,
+            db=db,
+        )
+
+        # Transition OPEN -> RESOLVED
+        client.post(f"/api/alerts/{alert.id}/resolve")
+        # Transition RESOLVED -> OPEN
+        res_reopen = client.post(f"/api/alerts/{alert.id}/reopen")
+        assert res_reopen.status_code == 200
+        assert res_reopen.json()["status"] == "OPEN"
+
+        res_hist = client.get(f"/api/alerts/{alert.id}/history")
+        assert res_hist.status_code == 200
+        history = res_hist.json()["history"]
+        assert len(history) == 3
+
+        reopen_log = history[2]
+        assert reopen_log["action"] == "REOPENED"
+        assert reopen_log["previous_status"] == "RESOLVED"
+        assert reopen_log["new_status"] == "OPEN"
+
+    finally:
+        db.close()
+
+
+def test_phase14_7_invalid_transition_creates_no_audit_record():
+    """
+    Phase 14 Test 7: Invalid transition creates no audit record.
+    Invalid transitions are rejected (HTTP 400) and no audit entry is stored.
+    """
+    db = SessionLocal()
+    try:
+        event_id = str(uuid.uuid4())
+        dev = get_or_create_device(db, "192.168.1.216")
+        live_event = NetworkEvent(
+            id=event_id,
+            source_device_id=dev.id,
+            timestamp=datetime.utcnow(),
+            source_ip="192.168.1.216",
+            destination_ip="203.0.113.56",
+            source_port=49561,
+            destination_port=443,
+            protocol="TCP",
+            packet_count=140,
+            byte_count=90000,
+            duration=1.4,
+            duration_ms=1400.0,
+            packets_per_sec=100.0,
+            bytes_per_sec=64285.7,
+            traffic_scope="EXTERNAL",
+            is_external=True,
+            source_type="LIVE",
+        )
+        db.add(live_event)
+        db.commit()
+
+        alert = alert_service.create_alert_for_event(
+            event=live_event,
+            anomaly_score=0.7100,
+            threshold=0.6176,
+            db=db,
+        )
+        alert_id = alert.id
+
+        # Currently status is OPEN. Audit count = 1 (ALERT_CREATED)
+        count_before = db.query(AlertAuditLog).filter(AlertAuditLog.alert_id == alert_id).count()
+        assert count_before == 1
+
+        # Attempt invalid action: reopen an OPEN alert
+        res_inv = client.post(f"/api/alerts/{alert_id}/reopen")
+        assert res_inv.status_code == 400
+
+        # Verify audit count is strictly unchanged
+        count_after_inv = db.query(AlertAuditLog).filter(AlertAuditLog.alert_id == alert_id).count()
+        assert count_after_inv == count_before
+
+        # Now resolve the alert
+        client.post(f"/api/alerts/{alert_id}/resolve")
+        count_resolved = db.query(AlertAuditLog).filter(AlertAuditLog.alert_id == alert_id).count()
+        assert count_resolved == 2
+
+        # Attempt invalid actions on RESOLVED alert:
+        # A) Acknowledge a RESOLVED alert
+        res_inv_ack = client.post(f"/api/alerts/{alert_id}/acknowledge")
+        assert res_inv_ack.status_code == 400
+
+        # B) Resolve an already RESOLVED alert
+        res_inv_res = client.post(f"/api/alerts/{alert_id}/resolve")
+        assert res_inv_res.status_code == 400
+
+        # Count must remain 2
+        count_final = db.query(AlertAuditLog).filter(AlertAuditLog.alert_id == alert_id).count()
+        assert count_final == count_resolved
+
+    finally:
+        db.close()
+
+
+def test_phase14_8_duplicate_alert_creates_no_duplicate_audit_creation_event():
+    """
+    Phase 14 Test 8: Duplicate alert creates no duplicate audit creation event.
+    """
+    db = SessionLocal()
+    try:
+        event_id = str(uuid.uuid4())
+        dev = get_or_create_device(db, "192.168.1.217")
+        live_event = NetworkEvent(
+            id=event_id,
+            source_device_id=dev.id,
+            timestamp=datetime.utcnow(),
+            source_ip="192.168.1.217",
+            destination_ip="203.0.113.57",
+            source_port=49562,
+            destination_port=443,
+            protocol="TCP",
+            packet_count=150,
+            byte_count=95000,
+            duration=1.5,
+            duration_ms=1500.0,
+            packets_per_sec=100.0,
+            bytes_per_sec=63333.3,
+            traffic_scope="EXTERNAL",
+            is_external=True,
+            source_type="LIVE",
+        )
+        db.add(live_event)
+        db.commit()
+
+        # First alert creation
+        alert1 = alert_service.create_alert_for_event(
+            event=live_event,
+            anomaly_score=0.7300,
+            threshold=0.6176,
+            db=db,
+        )
+        assert alert1 is not None
+
+        # Duplicate creation attempt
+        alert2 = alert_service.create_alert_for_event(
+            event=live_event,
+            anomaly_score=0.7300,
+            threshold=0.6176,
+            db=db,
+        )
+        assert alert2.id == alert1.id
+
+        # Verify exactly one ALERT_CREATED audit entry exists
+        audit_entries = (
+            db.query(AlertAuditLog)
+            .filter(AlertAuditLog.alert_id == alert1.id, AlertAuditLog.action == "ALERT_CREATED")
+            .all()
+        )
+        assert len(audit_entries) == 1
+
+    finally:
+        db.close()
+
+
+def test_phase14_9_audit_history_survives_backend_restart():
+    """
+    Phase 14 Test 9: Audit history survives backend restart.
+    """
+    db = SessionLocal()
+    try:
+        event_id = str(uuid.uuid4())
+        dev = get_or_create_device(db, "192.168.1.218")
+        live_event = NetworkEvent(
+            id=event_id,
+            source_device_id=dev.id,
+            timestamp=datetime.utcnow(),
+            source_ip="192.168.1.218",
+            destination_ip="203.0.113.58",
+            source_port=49563,
+            destination_port=443,
+            protocol="TCP",
+            packet_count=160,
+            byte_count=100000,
+            duration=1.6,
+            duration_ms=1600.0,
+            packets_per_sec=100.0,
+            bytes_per_sec=62500.0,
+            traffic_scope="EXTERNAL",
+            is_external=True,
+            source_type="LIVE",
+        )
+        db.add(live_event)
+        db.commit()
+
+        alert = alert_service.create_alert_for_event(
+            event=live_event,
+            anomaly_score=0.7400,
+            threshold=0.6176,
+            db=db,
+        )
+        alert_id = alert.id
+
+        # Perform transitions
+        alert_service.acknowledge_alert(alert_id, db=db)
+        alert_service.resolve_alert(alert_id, db=db)
+
+        # Simulate backend restart by instantiating new AlertService and closing db session
+        db.close()
+
+        from app.services.alert_service import AlertService
+        restarted_service = AlertService()
+
+        # Reopen a new db session
+        new_db = SessionLocal()
+        try:
+            history_data = restarted_service.get_alert_history(alert_id, db=new_db)
+            assert history_data is not None
+            assert len(history_data["history"]) == 3
+            actions = [item["action"] for item in history_data["history"]]
+            assert actions == ["ALERT_CREATED", "ACKNOWLEDGED", "RESOLVED"]
+
+            # Also verify via API client
+            res_api = client.get(f"/api/alerts/{alert_id}/history")
+            assert res_api.status_code == 200
+            api_history = res_api.json()["history"]
+            assert len(api_history) == 3
+            assert api_history[0]["action"] == "ALERT_CREATED"
+            assert api_history[1]["action"] == "ACKNOWLEDGED"
+            assert api_history[2]["action"] == "RESOLVED"
+        finally:
+            new_db.close()
+
+    finally:
+        pass
+
+
+def test_phase14_10_evidence_contains_correct_event_information():
+    """
+    Phase 14 Test 10: Evidence contains correct event information.
+    Verifies that all values in the evidence package match authentic database records.
+    """
+    db = SessionLocal()
+    try:
+        event_id = str(uuid.uuid4())
+        dev = get_or_create_device(db, "192.168.1.219")
+        live_event = NetworkEvent(
+            id=event_id,
+            source_device_id=dev.id,
+            timestamp=datetime.utcnow(),
+            source_ip="192.168.1.219",
+            destination_ip="198.51.100.99",
+            source_port=60123,
+            destination_port=8443,
+            protocol="TCP",
+            packet_count=250,
+            byte_count=180000,
+            duration=2.5,
+            duration_ms=2500.0,
+            packets_per_sec=100.0,
+            bytes_per_sec=72000.0,
+            traffic_scope="EXTERNAL",
+            is_external=True,
+            source_type="LIVE",
+        )
+        db.add(live_event)
+        db.commit()
+
+        score = 0.7350
+        threshold = 0.6176
+        alert = alert_service.create_alert_for_event(
+            event=live_event,
+            anomaly_score=score,
+            threshold=threshold,
+            db=db,
+        )
+
+        res = client.get(f"/api/alerts/{alert.id}/evidence")
+        assert res.status_code == 200
+        ev = res.json()
+
+        # Exact matching against authoritative database records
+        assert ev["alert_id"] == alert.id
+        assert ev["event_id"] == live_event.id
+        assert ev["source_ip"] == "192.168.1.219"
+        assert ev["source_port"] == 60123
+        assert ev["destination_ip"] == "198.51.100.99"
+        assert ev["destination_port"] == 8443
+        assert ev["protocol"] == "TCP"
+        assert ev["traffic_scope"] == "EXTERNAL"
+        assert ev["packet_count"] == 250
+        assert ev["byte_count"] == 180000
+        assert ev["duration"] == 2.5
+        assert ev["packets_per_sec"] == 100.0
+        assert ev["bytes_per_sec"] == 72000.0
+        assert ev["anomaly_score"] == 0.7350
+        assert ev["threshold"] == 0.6176
+        assert round(ev["score_difference"], 4) == round(score - threshold, 4)
+        assert ev["model_version"] == "iso_forest_v1"
+        assert ev["calibration_version"] == "calibration_v1"
+        assert ev["source_type"] == "LIVE"
+
+    finally:
+        db.close()
+
+
+def test_phase14_11_test_records_cannot_create_alerts():
+    """
+    Phase 14 Test 11: TEST records cannot create alerts.
+    """
+    db = SessionLocal()
+    try:
+        event_id = str(uuid.uuid4())
+        dev = get_or_create_device(db, "10.0.0.88")
+        test_event = NetworkEvent(
+            id=event_id,
+            source_device_id=dev.id,
+            timestamp=datetime.utcnow(),
+            source_ip="10.0.0.88",
+            destination_ip="10.0.0.89",
+            source_port=8080,
+            destination_port=80,
+            protocol="TCP",
+            packet_count=1000,
+            byte_count=500000,
+            duration=1.0,
+            duration_ms=1000.0,
+            packets_per_sec=1000.0,
+            bytes_per_sec=500000.0,
+            traffic_scope="INTERNAL",
+            is_external=False,
+            source_type="TEST",  # MUST NOT create alert
+        )
+        db.add(test_event)
+        db.commit()
+
+        # Attempt to create alert
+        alert = alert_service.create_alert_for_event(
+            event=test_event,
+            anomaly_score=0.8800,
+            threshold=0.6176,
+            db=db,
+        )
+        assert alert is None
+
+        # Verify no alert or audit log in DB
+        alert_count = db.query(Alert).filter(Alert.event_id == event_id).count()
+        assert alert_count == 0
+
+    finally:
+        db.close()
+
+
+def test_phase14_12_existing_alert_functionality_remains_working():
+    """
+    Phase 14 Test 12: Existing alert functionality remains working.
+    Verifies /api/alerts, /api/alerts/summary, and /api/alerts/{id}.
+    """
+    # 1. Summary endpoint
+    res_sum = client.get("/api/alerts/summary")
+    assert res_sum.status_code == 200
+    sum_data = res_sum.json()
+    for key in ["CRITICAL", "HIGH", "MEDIUM", "OPEN", "ACKNOWLEDGED", "RESOLVED"]:
+        assert key in sum_data
+
+    # 2. Queue listing endpoint
+    res_list = client.get("/api/alerts?limit=10")
+    assert res_list.status_code == 200
+    list_data = res_list.json()
+    assert "alerts" in list_data
+
+    # 3. Individual alert details
+    if list_data["alerts"]:
+        first_alert = list_data["alerts"][0]
+        res_det = client.get(f"/api/alerts/{first_alert['id']}")
+        assert res_det.status_code == 200
+        det_data = res_det.json()
+        assert det_data["id"] == first_alert["id"]
+        assert "objective_explanation" in det_data
+
 
 
 

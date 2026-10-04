@@ -80,6 +80,55 @@ def get_alert_details(alert_id: str, db: Session = Depends(get_db)) -> Dict[str,
         )
 
 
+@router.get("/{alert_id}/evidence", response_model=None)
+def get_alert_evidence(alert_id: str, db: Session = Depends(get_db)) -> Dict[str, Any]:
+    """
+    Returns the complete evidence package for one persisted alert (Phase 14).
+    Contains Alert Information, Network Flow, Flow Metrics, ML Evidence, Objective Explanation,
+    and LIVE source verification.
+    """
+    try:
+        evidence = alert_service.get_alert_evidence(alert_id=alert_id, db=db)
+        if not evidence:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail=f"Alert '{alert_id}' not found.",
+            )
+        return evidence
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Error fetching alert evidence: {e}")
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"Failed to fetch alert evidence: {str(e)}",
+        )
+
+
+@router.get("/{alert_id}/history", response_model=None)
+def get_alert_history(alert_id: str, db: Session = Depends(get_db)) -> Dict[str, Any]:
+    """
+    Returns the chronological audit history for an alert (Phase 14).
+    Ordering: chronological ascending (oldest first: ALERT_CREATED -> ACKNOWLEDGED -> RESOLVED -> REOPENED).
+    """
+    try:
+        history = alert_service.get_alert_history(alert_id=alert_id, db=db)
+        if not history:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail=f"Alert '{alert_id}' not found.",
+            )
+        return history
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Error fetching alert history: {e}")
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"Failed to fetch alert history: {str(e)}",
+        )
+
+
 @router.post("/{alert_id}/acknowledge", response_model=None)
 def acknowledge_alert(alert_id: str, db: Session = Depends(get_db)) -> Dict[str, Any]:
     """

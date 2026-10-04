@@ -30,3 +30,25 @@ class Alert(Base):
 
     # Relationships
     event = relationship("NetworkEvent", foreign_keys=[event_id], back_populates="alert")
+    audit_logs = relationship("AlertAuditLog", back_populates="alert", cascade="all, delete-orphan", order_by="AlertAuditLog.timestamp.asc()")
+
+
+class AlertAuditLog(Base):
+    """
+    Persistent SOC Alert Audit Trail model (Phase 14).
+    Records every analyst action and alert lifecycle transition for compliance and forensic review.
+    """
+    __tablename__ = "alert_audit_logs"
+
+    id = Column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
+    alert_id = Column(String(36), ForeignKey("alerts.id", ondelete="CASCADE"), nullable=False, index=True)
+    action = Column(String(32), nullable=False)  # ALERT_CREATED, ACKNOWLEDGED, RESOLVED, REOPENED
+    previous_status = Column(String(32), nullable=False)  # NONE, OPEN, ACKNOWLEDGED, RESOLVED
+    new_status = Column(String(32), nullable=False)  # OPEN, ACKNOWLEDGED, RESOLVED
+    timestamp = Column(DateTime, default=datetime.utcnow, nullable=False, index=True)
+    model_version = Column(String(32), default="iso_forest_v1", nullable=True)
+    calibration_version = Column(String(32), default="calibration_v1", nullable=True)
+
+    # Relationship back to Alert
+    alert = relationship("Alert", back_populates="audit_logs")
+
