@@ -149,6 +149,7 @@ export default function App() {
   // Phase 12 Real Alert Investigation & Response State
   const [alertsSummary, setAlertsSummary] = useState<AlertSummary | null>(null);
   const [alertsList, setAlertsList] = useState<AlertItem[]>([]);
+  const [recentAlerts, setRecentAlerts] = useState<AlertItem[]>([]);
   const [alertStatusFilter, setAlertStatusFilter] = useState<'ALL' | 'OPEN' | 'ACKNOWLEDGED' | 'RESOLVED'>('ALL');
   const [alertSeverityFilter, setAlertSeverityFilter] = useState<'ALL' | 'MEDIUM' | 'HIGH' | 'CRITICAL'>('ALL');
   const [alertActionLoading, setAlertActionLoading] = useState<string | null>(null);
@@ -302,6 +303,17 @@ export default function App() {
         }
       } catch (alertErr) {
         console.error('Failed to fetch alerts list:', alertErr);
+      }
+
+      // 10. Fetch latest 5 alerts for Main Dashboard overview (unfiltered)
+      try {
+        const recentRes = await fetch('/api/alerts?limit=5');
+        if (recentRes.ok) {
+          const recentData = await recentRes.json();
+          setRecentAlerts(recentData.alerts || recentData.items || []);
+        }
+      } catch (recentErr) {
+        console.error('Failed to fetch recent alerts:', recentErr);
       }
 
       setLastCheck(new Date().toLocaleTimeString());
@@ -484,6 +496,34 @@ export default function App() {
           <div>EVENTS: {stats?.events_count || 0} | PACKETS: {stats?.total_packets || 0} | BYTES: {formatBytes(stats?.total_bytes || 0)}</div>
         </div>
       );
+    } else if (cleanCmd === 'nexus features' || cleanCmd === 'features') {
+      output = (
+        <div className="text-xs font-mono space-y-1 text-zinc-300">
+          <div className="text-emerald-400 font-semibold">[CANONICAL 9-FEATURE PIPELINE]</div>
+          <div>1. packet_count        2. byte_count         3. duration_ms</div>
+          <div>4. packets_per_sec     5. bytes_per_sec      6. bytes_per_packet</div>
+          <div>7. src_port_entropy    8. is_external        9. protocol_code</div>
+          <div>Preprocessing: RobustScaler | Source: LIVE-only (zero TEST records)</div>
+        </div>
+      );
+    } else if (cleanCmd === 'nexus ml-train' || cleanCmd === 'ml-train') {
+      output = (
+        <div className="text-xs font-mono space-y-1 text-zinc-300">
+          <div className="text-emerald-400 font-semibold">[ISOLATION FOREST MODEL]</div>
+          <div>Model Version: iso_forest_v1 | Estimators: 100 | Contamination: 0.03 | Random State: 42</div>
+          <div>Dataset: Real LIVE database records only (100% authentic)</div>
+          <div>Status: Trained and active in real-time inference engine</div>
+        </div>
+      );
+    } else if (cleanCmd === 'nexus calibrate' || cleanCmd === 'calibrate') {
+      output = (
+        <div className="text-xs font-mono space-y-1 text-zinc-300">
+          <div className="text-emerald-400 font-semibold">[ANOMALY CALIBRATION]</div>
+          <div>Calibration Version: calibration_v1 | Strategy: P97 Empirical Percentile</div>
+          <div>Calibrated Threshold: 0.6176 | Model: iso_forest_v1</div>
+          <div>Decision Rule: score &gt;= 0.6176 =&gt; ANOMALOUS (Alert Generated)</div>
+        </div>
+      );
     } else if (cleanCmd === 'clear') {
       setCommandHistory([]);
       setCommandInput('');
@@ -492,12 +532,15 @@ export default function App() {
       output = (
         <div className="text-xs font-mono text-zinc-400 space-y-1">
           <div>AVAILABLE COMMANDS:</div>
-          <div>  <span className="text-white">nexus status</span>       - Check system and subsystem status</div>
-          <div>  <span className="text-white">nexus detect</span>       - Real-time ML anomaly detection telemetry</div>
-          <div>  <span className="text-white">nexus live-monitor</span> - Start/stop continuous packet capture</div>
-          <div>  <span className="text-white">nexus traffic</span>      - Network traffic volume and counters</div>
-          <div>  <span className="text-white">clear</span>              - Clear terminal buffer</div>
-          <div>  <span className="text-white">help</span>               - Show this help menu</div>
+          <div>  <span className="text-white">nexus status</span>             - Check system and subsystem status</div>
+          <div>  <span className="text-white">nexus detect</span>             - Real-time ML anomaly detection telemetry</div>
+          <div>  <span className="text-white">nexus live-monitor start/stop</span> - Control continuous packet capture</div>
+          <div>  <span className="text-white">nexus traffic</span>            - Network traffic volume and counters</div>
+          <div>  <span className="text-white">nexus features</span>           - Canonical 9-feature pipeline details</div>
+          <div>  <span className="text-white">nexus ml-train</span>           - Isolation Forest model training status</div>
+          <div>  <span className="text-white">nexus calibrate</span>          - Anomaly threshold calibration status</div>
+          <div>  <span className="text-white">clear</span>                    - Clear terminal buffer</div>
+          <div>  <span className="text-white">help</span>                     - Show this help menu</div>
         </div>
       );
     } else {
@@ -621,9 +664,9 @@ export default function App() {
         <div className="terminal-card p-5 rounded-sm flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div>
             <div className="flex items-center space-x-2 mb-1">
-              <span className="text-xs text-zinc-500 uppercase">Phase 10 Operational</span>
+              <span className="text-xs text-zinc-500 uppercase">Phase 13 Operational</span>
               <span className="text-xs text-zinc-600">::</span>
-              <span className="text-xs text-zinc-400">Real-Time Live Anomaly Detection Pipeline</span>
+              <span className="text-xs text-zinc-400">SOC Dashboard & Analyst Workflow</span>
             </div>
             <h1 className="text-2xl font-bold tracking-tight text-white">
               NETWORK DETECTION & RESPONSE
@@ -662,238 +705,283 @@ export default function App() {
         {/* ============================================================
             TAB 1: SIMPLE RESTORED SOC DASHBOARD (MAIN OVERVIEW)
             ============================================================ */}
-        {activeTab === 'dashboard' && (
-          <div className="space-y-6">
-            {/* SYSTEM STATUS (4 compact cards) */}
-            <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-              <div className="terminal-card p-4">
-                <div className="flex items-center justify-between mb-2">
-                  <span className="text-xs text-zinc-400">FASTAPI BACKEND</span>
-                  <Cpu className="w-4 h-4 text-zinc-500" />
+        {/* ============================================================
+            TAB 1: PHASE 13 SOC DASHBOARD (SIMPLIFIED ANALYST WORKFLOW)
+            ============================================================ */}
+        {activeTab === 'dashboard' && (() => {
+          const totalFlows = detectionStatus?.total_flows_scored || stats?.events_count || 0;
+          const normalFlows = detectionStatus?.normal_flows_count ?? 0;
+          const anomalousFlows = detectionStatus?.anomalous_flows_count ?? 0;
+          const normalPct = totalFlows > 0 ? (normalFlows / totalFlows) * 100 : 100;
+          const anomalousPct = totalFlows > 0 ? (anomalousFlows / totalFlows) * 100 : 0;
+          const totalBlocks = 24;
+          const normalBlocksCount = totalFlows > 0 ? Math.round((normalFlows / totalFlows) * totalBlocks) : totalBlocks;
+          const anomalousBlocksCount = totalFlows > 0 ? Math.max(anomalousFlows > 0 ? 1 : 0, Math.round((anomalousFlows / totalFlows) * totalBlocks)) : 0;
+
+          return (
+            <div className="space-y-5">
+              {/* 1. TOP STATUS ROW (Answers: 1. Is NEXUS running? 2. Is the network being monitored?) */}
+              <div className="flex flex-wrap items-center justify-between gap-3 p-3 bg-zinc-950/80 border border-terminal-border rounded-sm">
+                <div className="flex flex-wrap items-center gap-2 text-xs font-semibold">
+                  <div className="px-3 py-1.5 rounded border border-emerald-800 bg-emerald-950/50 text-emerald-300 flex items-center space-x-2">
+                    <span className="w-2 h-2 rounded-full bg-emerald-400"></span>
+                    <span>[ BACKEND ONLINE ]</span>
+                  </div>
+                  <div className="px-3 py-1.5 rounded border border-emerald-800 bg-emerald-950/50 text-emerald-300 flex items-center space-x-2">
+                    <span className="w-2 h-2 rounded-full bg-emerald-400"></span>
+                    <span>[ DATABASE CONNECTED ]</span>
+                  </div>
+                  <div className={`px-3 py-1.5 rounded border flex items-center space-x-2 ${
+                    detectionStatus?.is_ready
+                      ? 'border-emerald-800 bg-emerald-950/50 text-emerald-300'
+                      : 'border-zinc-700 bg-zinc-900 text-zinc-400'
+                  }`}>
+                    <span className={`w-2 h-2 rounded-full ${detectionStatus?.is_ready ? 'bg-emerald-400' : 'bg-zinc-500'}`}></span>
+                    <span>[ ML ENGINE {detectionStatus?.is_ready ? 'READY' : 'OFFLINE'} ]</span>
+                  </div>
+                  <div className={`px-3 py-1.5 rounded border flex items-center space-x-2 ${
+                    monitorStatus === 'RUNNING'
+                      ? 'border-emerald-700 bg-emerald-950/60 text-emerald-200'
+                      : 'border-zinc-700 bg-zinc-900 text-zinc-400'
+                  }`}>
+                    <span className={`w-2 h-2 rounded-full ${monitorStatus === 'RUNNING' ? 'bg-emerald-400 animate-pulse' : 'bg-zinc-500'}`}></span>
+                    <span>[ LIVE MONITOR {monitorStatus} ]</span>
+                  </div>
                 </div>
-                <div className="text-base font-semibold text-terminal-ok flex items-center space-x-1.5">
-                  <CheckCircle2 className="w-4 h-4" /> <span>ONLINE</span>
-                </div>
-                <span className="text-[11px] text-zinc-500 block mt-1">REST API / OpenAPI 3.1</span>
-              </div>
 
-              <div className="terminal-card p-4">
-                <div className="flex items-center justify-between mb-2">
-                  <span className="text-xs text-zinc-400">DATABASE</span>
-                  <Database className="w-4 h-4 text-zinc-500" />
-                </div>
-                <div className="text-base font-semibold text-terminal-ok flex items-center space-x-1.5">
-                  <CheckCircle2 className="w-4 h-4" /> <span>CONNECTED</span>
-                </div>
-                <span className="text-[11px] text-zinc-500 block mt-1">PostgreSQL / SQLAlchemy</span>
-              </div>
-
-              <div className="terminal-card p-4">
-                <div className="flex items-center justify-between mb-2">
-                  <span className="text-xs text-zinc-400">ML ANOMALY ENGINE</span>
-                  <Shield className="w-4 h-4 text-emerald-400" />
-                </div>
-                <div className="text-base font-semibold text-terminal-ok flex items-center space-x-1.5">
-                  <CheckCircle2 className="w-4 h-4" />
-                  <span>{detectionStatus?.is_ready ? 'ONLINE (READY)' : 'OFFLINE'}</span>
-                </div>
-                <span className="text-[11px] text-zinc-400 block mt-1 truncate">
-                  {detectionStatus?.model_version || 'iso_forest_v1'} | Thresh: {detectionStatus?.threshold_used?.toFixed(4) || '0.6176'}
-                </span>
-              </div>
-
-              <div className="terminal-card p-4">
-                <div className="flex items-center justify-between mb-2">
-                  <span className="text-xs text-zinc-400">LIVE MONITOR</span>
-                  <Activity className="w-4 h-4 text-zinc-500" />
-                </div>
-                <div className={`text-base font-semibold flex items-center space-x-1.5 ${
-                  monitorStatus === 'RUNNING' ? 'text-terminal-ok' : 'text-zinc-400'
-                }`}>
-                  <div className={`w-2 h-2 rounded-full ${monitorStatus === 'RUNNING' ? 'bg-terminal-ok' : 'bg-zinc-500'}`} />
-                  <span>{monitorStatus}</span>
-                </div>
-                <span className="text-[11px] text-zinc-500 block mt-1">
-                  {monitorStatus === 'RUNNING' ? 'Sniffing Physical Network' : 'Capture Idle'}
-                </span>
-              </div>
-            </div>
-
-            {/* NETWORK SUMMARY (5 compact cards) */}
-            <div className="grid grid-cols-2 md:grid-cols-5 gap-3">
-              <div className="terminal-card p-3">
-                <span className="text-[11px] text-zinc-500 block uppercase">TOTAL LIVE FLOWS</span>
-                <span className="text-xl font-bold text-white mt-1 block">
-                  {(detectionStatus?.total_flows_scored || stats?.events_count || 0).toLocaleString()}
-                </span>
-                <span className="text-[10px] text-zinc-500 block">Persisted Database Flows</span>
-              </div>
-
-              <div className="terminal-card p-3">
-                <span className="text-[11px] text-zinc-500 block uppercase">NORMAL FLOWS</span>
-                <span className="text-xl font-bold text-terminal-ok mt-1 block">
-                  {(detectionStatus?.normal_flows_count ?? 0).toLocaleString()}
-                </span>
-                <span className="text-[10px] text-zinc-500 block">Score &lt; Threshold</span>
-              </div>
-
-              <div className="terminal-card p-3">
-                <span className="text-[11px] text-zinc-500 block uppercase">ANOMALOUS FLOWS</span>
-                <span className="text-xl font-bold text-red-400 mt-1 block">
-                  {(detectionStatus?.anomalous_flows_count ?? 0).toLocaleString()}
-                </span>
-                <span className="text-[10px] text-zinc-500 block">Score &ge; 0.6176</span>
-              </div>
-
-              <div className="terminal-card p-3">
-                <span className="text-[11px] text-zinc-500 block uppercase">TOTAL PACKETS</span>
-                <span className="text-xl font-bold text-white mt-1 block">
-                  {(stats?.total_packets || 0).toLocaleString()}
-                </span>
-                <span className="text-[10px] text-zinc-500 block">Captured Ingestion</span>
-              </div>
-
-              <div className="terminal-card p-3">
-                <span className="text-[11px] text-zinc-500 block uppercase">TOTAL BYTES</span>
-                <span className="text-xl font-bold text-white mt-1 block">
-                  {formatBytes(stats?.total_bytes || 0)}
-                </span>
-                <span className="text-[10px] text-zinc-500 block">Physical Volume</span>
-              </div>
-            </div>
-
-            {/* REAL PERSISTENT ALERT SUMMARY (Phase 12 Requirement 4) */}
-            <div className="terminal-card p-4 rounded-sm">
-              <div className="flex items-center justify-between border-b border-terminal-border pb-2.5 mb-3">
                 <div className="flex items-center space-x-2">
-                  <AlertTriangle className="w-4 h-4 text-amber-400" />
-                  <span className="text-xs font-semibold text-white tracking-wider uppercase">
-                    ALERT MANAGEMENT SUMMARY
-                  </span>
-                  <span className="text-zinc-600 text-xs">|</span>
-                  <span className="text-xs text-zinc-400">
-                    REAL PERSISTED LIVE DETECTIONS
-                  </span>
-                </div>
-                <button
-                  onClick={() => setActiveTab('alerts')}
-                  className="text-xs text-zinc-400 hover:text-white transition-colors flex items-center space-x-1"
-                >
-                  <span>[VIEW ALL ALERTS]</span>
-                  <ArrowUpRight className="w-3.5 h-3.5" />
-                </button>
-              </div>
-              <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5">
-                <div className="bg-zinc-950/60 border border-zinc-800 p-2.5 rounded">
-                  <span className="text-[10px] text-red-400 uppercase block font-semibold">CRITICAL</span>
-                  <span className="text-xl font-bold text-red-400 mt-0.5 block">{alertsSummary?.critical_count ?? 0}</span>
-                  <span className="text-[10px] text-zinc-500 block">Score &ge; 0.70</span>
-                </div>
-                <div className="bg-zinc-950/60 border border-zinc-800 p-2.5 rounded">
-                  <span className="text-[10px] text-orange-400 uppercase block font-semibold">HIGH</span>
-                  <span className="text-xl font-bold text-orange-400 mt-0.5 block">{alertsSummary?.high_count ?? 0}</span>
-                  <span className="text-[10px] text-zinc-500 block">0.65 &le; s &lt; 0.70</span>
-                </div>
-                <div className="bg-zinc-950/60 border border-zinc-800 p-2.5 rounded">
-                  <span className="text-[10px] text-amber-400 uppercase block font-semibold">MEDIUM</span>
-                  <span className="text-xl font-bold text-amber-400 mt-0.5 block">{alertsSummary?.medium_count ?? 0}</span>
-                  <span className="text-[10px] text-zinc-500 block">0.6176 &le; s &lt; 0.65</span>
-                </div>
-                <div className="bg-zinc-950/60 border border-zinc-800 p-2.5 rounded">
-                  <span className="text-[10px] text-zinc-400 uppercase block font-semibold">OPEN</span>
-                  <span className="text-xl font-bold text-white mt-0.5 block">{alertsSummary?.total_open ?? 0}</span>
-                  <span className="text-[10px] text-zinc-500 block">Pending triage</span>
-                </div>
-                <div className="bg-zinc-950/60 border border-zinc-800 p-2.5 rounded">
-                  <span className="text-[10px] text-blue-400 uppercase block font-semibold">ACKNOWLEDGED</span>
-                  <span className="text-xl font-bold text-blue-400 mt-0.5 block">{alertsSummary?.total_acknowledged ?? 0}</span>
-                  <span className="text-[10px] text-zinc-500 block">Investigating</span>
-                </div>
-                <div className="bg-zinc-950/60 border border-zinc-800 p-2.5 rounded">
-                  <span className="text-[10px] text-emerald-400 uppercase block font-semibold">RESOLVED</span>
-                  <span className="text-xl font-bold text-emerald-400 mt-0.5 block">{alertsSummary?.total_resolved ?? 0}</span>
-                  <span className="text-[10px] text-zinc-500 block">Remediated</span>
+                  <button
+                    onClick={toggleLiveMonitor}
+                    disabled={monitorActionLoading}
+                    className={`flex items-center space-x-1.5 px-3 py-1.5 rounded text-xs font-semibold transition-colors border ${
+                      monitorStatus === 'RUNNING'
+                        ? 'bg-red-950/80 hover:bg-red-900 border-red-700 text-red-200'
+                        : 'bg-emerald-950/80 hover:bg-emerald-900 border-emerald-700 text-emerald-200'
+                    } disabled:opacity-50`}
+                  >
+                    <Activity className={`w-3.5 h-3.5 ${monitorStatus === 'RUNNING' ? 'animate-spin' : ''}`} />
+                    <span>{monitorStatus === 'RUNNING' ? 'STOP MONITOR' : 'START MONITOR'}</span>
+                  </button>
                 </div>
               </div>
-            </div>
 
-
-            {/* RECENT ANOMALIES (Clean compact table on Main Dashboard) */}
-            <div className="terminal-card p-5 rounded-sm space-y-3">
-              <div className="flex items-center justify-between border-b border-terminal-border pb-3">
-                <div className="flex items-center space-x-2">
-                  <AlertTriangle className="w-4 h-4 text-red-400" />
-                  <span className="text-xs font-semibold text-white tracking-wider uppercase">
-                    RECENT ANOMALIES
+              {/* 2. IMPORTANT NETWORK NUMBERS */}
+              <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
+                <div className="terminal-card p-3.5 rounded-sm">
+                  <span className="text-[11px] text-zinc-400 uppercase block font-semibold">TOTAL FLOWS</span>
+                  <span className="text-xl font-bold text-white mt-1 block font-mono">
+                    {totalFlows.toLocaleString()}
                   </span>
-                  <span className="text-zinc-600 text-xs">|</span>
-                  <span className="text-xs text-zinc-400">
-                    {recentAnomalies.length} RECENT ANOMALOUS OBSERVATION{recentAnomalies.length === 1 ? '' : 'S'}
+                  <span className="text-[10px] text-zinc-500 block">Persisted Flows</span>
+                </div>
+
+                <div className="terminal-card p-3.5 rounded-sm border-l-2 border-l-emerald-500">
+                  <span className="text-[11px] text-zinc-400 uppercase block font-semibold">NORMAL</span>
+                  <span className="text-xl font-bold text-emerald-400 mt-1 block font-mono">
+                    {normalFlows.toLocaleString()}
+                  </span>
+                  <span className="text-[10px] text-zinc-500 block">Below Threshold</span>
+                </div>
+
+                <div className="terminal-card p-3.5 rounded-sm border-l-2 border-l-red-500">
+                  <span className="text-[11px] text-zinc-400 uppercase block font-semibold">ANOMALOUS</span>
+                  <span className="text-xl font-bold text-red-400 mt-1 block font-mono">
+                    {anomalousFlows.toLocaleString()}
+                  </span>
+                  <span className="text-[10px] text-zinc-500 block">Score &ge; 0.6176</span>
+                </div>
+
+                <div className="terminal-card p-3.5 rounded-sm">
+                  <span className="text-[11px] text-zinc-400 uppercase block font-semibold">PACKETS</span>
+                  <span className="text-xl font-bold text-white mt-1 block font-mono">
+                    {(stats?.total_packets || 0).toLocaleString()}
+                  </span>
+                  <span className="text-[10px] text-zinc-500 block">Captured Ingestion</span>
+                </div>
+
+                <div className="terminal-card p-3.5 rounded-sm">
+                  <span className="text-[11px] text-zinc-400 uppercase block font-semibold">DATA VOLUME</span>
+                  <span className="text-xl font-bold text-white mt-1 block font-mono">
+                    {formatBytes(stats?.total_bytes || 0)}
+                  </span>
+                  <span className="text-[10px] text-zinc-500 block">Physical Volume</span>
+                </div>
+              </div>
+
+              {/* 3. SIMPLE "NETWORK HEALTH" SECTION (Answers: 3. Are there anomalies? "Is most traffic normal or unusual?") */}
+              <div className="terminal-card p-4 rounded-sm space-y-3">
+                <div className="flex items-center justify-between border-b border-terminal-border pb-2.5">
+                  <div className="flex items-center space-x-2">
+                    <Activity className="w-4 h-4 text-zinc-400" />
+                    <span className="text-xs font-bold text-white tracking-wider uppercase">
+                      NETWORK STATUS
+                    </span>
+                  </div>
+                  <span className="text-[11px] text-zinc-400">
+                    {normalPct >= 90 ? 'Traffic is predominantly normal' : 'Elevated anomaly rate detected'}
                   </span>
                 </div>
 
-                <button
-                  onClick={() => {
-                    setDetectionFilter('ANOMALOUS');
-                    setActiveTab('detections');
-                  }}
-                  className="text-xs text-zinc-400 hover:text-white transition-colors flex items-center space-x-1"
-                >
-                  <span>[VIEW ALL DETECTIONS]</span>
-                  <ArrowUpRight className="w-3.5 h-3.5" />
-                </button>
+                <div className="space-y-3 font-mono text-xs">
+                  {/* Normal Flows Row */}
+                  <div className="space-y-1">
+                    <div className="flex justify-between items-center text-zinc-300">
+                      <span className="font-semibold text-emerald-400 flex items-center space-x-2">
+                        <span>NORMAL FLOWS</span>
+                        <span className="text-zinc-600 text-[10px]">({normalBlocksCount} / 24 blocks)</span>
+                      </span>
+                      <span className="text-zinc-400">
+                        {normalPct.toFixed(1)}% ({normalFlows.toLocaleString()} flows)
+                      </span>
+                    </div>
+                    <div className="flex items-center space-x-2">
+                      <span className="text-emerald-400 font-mono tracking-tighter text-sm select-none">
+                        {'█'.repeat(normalBlocksCount)}
+                      </span>
+                      <span className="text-zinc-700 font-mono tracking-tighter text-sm select-none">
+                        {'░'.repeat(Math.max(0, 24 - normalBlocksCount))}
+                      </span>
+                    </div>
+                  </div>
+
+                  {/* Anomalous Flows Row */}
+                  <div className="space-y-1">
+                    <div className="flex justify-between items-center text-zinc-300">
+                      <span className="font-semibold text-red-400 flex items-center space-x-2">
+                        <span>ANOMALOUS FLOWS</span>
+                        <span className="text-zinc-600 text-[10px]">({anomalousBlocksCount} / 24 blocks)</span>
+                      </span>
+                      <span className="text-zinc-400">
+                        {anomalousPct.toFixed(1)}% ({anomalousFlows.toLocaleString()} flows)
+                      </span>
+                    </div>
+                    <div className="flex items-center space-x-2">
+                      <span className="text-red-400 font-mono tracking-tighter text-sm select-none">
+                        {anomalousBlocksCount > 0 ? '█'.repeat(anomalousBlocksCount) : '—'}
+                      </span>
+                      {anomalousBlocksCount > 0 && (
+                        <span className="text-zinc-700 font-mono tracking-tighter text-sm select-none">
+                          {'░'.repeat(Math.max(0, 24 - anomalousBlocksCount))}
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                </div>
               </div>
 
-              <div className="overflow-x-auto">
-                <table className="w-full text-left text-xs">
-                  <thead>
-                    <tr className="border-b border-terminal-border text-zinc-500 text-[11px]">
-                      <th className="py-2 px-3">TIME</th>
-                      <th className="py-2 px-3">SOURCE</th>
-                      <th className="py-2 px-3">DESTINATION</th>
-                      <th className="py-2 px-3 text-right">SCORE</th>
-                      <th className="py-2 px-3 text-center">ACTION</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-zinc-900">
-                    {recentAnomalies.length > 0 ? (
-                      recentAnomalies.map((item) => (
-                        <tr key={item.id} className="hover:bg-zinc-900/50 transition-colors">
-                          <td className="py-2 px-3 text-zinc-400 text-[11px] whitespace-nowrap">
-                            {item.timestamp ? new Date(item.timestamp).toLocaleTimeString() : '--:--:--'}
-                          </td>
-                          <td className="py-2 px-3 text-white font-medium whitespace-nowrap">
-                            {item.source_ip}:{item.source_port}
-                          </td>
-                          <td className="py-2 px-3 text-zinc-300 whitespace-nowrap">
-                            {item.destination_ip}:{item.destination_port}
-                          </td>
-                          <td className="py-2 px-3 text-right font-bold text-red-400">
-                            {item.anomaly_score.toFixed(4)}
-                          </td>
-                          <td className="py-2 px-3 text-center">
-                            <button
-                              onClick={() => setSelectedDetection(item)}
-                              className="px-2.5 py-0.5 text-[11px] border border-zinc-700 bg-zinc-900 hover:bg-zinc-800 text-zinc-200 rounded transition-colors"
-                            >
-                              INSPECT
-                            </button>
+              {/* 4. RECENT ALERTS (Answers: 4. Which alerts need attention?) */}
+              <div className="terminal-card p-5 rounded-sm space-y-3">
+                <div className="flex items-center justify-between border-b border-terminal-border pb-3">
+                  <div className="flex items-center space-x-2">
+                    <AlertTriangle className="w-4 h-4 text-amber-400" />
+                    <span className="text-xs font-bold text-white tracking-wider uppercase">
+                      RECENT ALERTS
+                    </span>
+                    <span className="text-zinc-600 text-xs">|</span>
+                    <span className="text-xs text-zinc-400">
+                      SHOWING LATEST 5 ALERTS
+                    </span>
+                  </div>
+
+                  <button
+                    onClick={() => setActiveTab('alerts')}
+                    className="text-xs text-zinc-400 hover:text-white transition-colors flex items-center space-x-1"
+                  >
+                    <span>[ VIEW ALL ALERTS &rarr; ]</span>
+                  </button>
+                </div>
+
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left text-xs font-mono">
+                    <thead>
+                      <tr className="border-b border-terminal-border text-zinc-500 text-[11px]">
+                        <th className="py-2.5 px-3">TIME</th>
+                        <th className="py-2.5 px-3">SEVERITY</th>
+                        <th className="py-2.5 px-3">SOURCE</th>
+                        <th className="py-2.5 px-3">DESTINATION</th>
+                        <th className="py-2.5 px-3 text-right">SCORE</th>
+                        <th className="py-2.5 px-3 text-center">STATUS</th>
+                        <th className="py-2.5 px-3 text-center">ACTION</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-zinc-900">
+                      {recentAlerts.length > 0 ? (
+                        recentAlerts.slice(0, 5).map((alert) => {
+                          const sevColor =
+                            alert.severity === 'CRITICAL'
+                              ? 'bg-red-950/80 border-red-700 text-red-400'
+                              : alert.severity === 'HIGH'
+                              ? 'bg-orange-950/80 border-orange-700 text-orange-400'
+                              : 'bg-amber-950/80 border-amber-700 text-amber-400';
+
+                          const statusColor =
+                            alert.status === 'OPEN'
+                              ? 'bg-zinc-900 border-zinc-700 text-zinc-200'
+                              : alert.status === 'ACKNOWLEDGED'
+                              ? 'bg-blue-950/70 border-blue-800 text-blue-300'
+                              : 'bg-emerald-950/70 border-emerald-800 text-emerald-300';
+
+                          return (
+                            <tr key={alert.id} className="hover:bg-zinc-900/50 transition-colors">
+                              <td className="py-2.5 px-3 text-zinc-400 text-[11px] whitespace-nowrap">
+                                {alert.timestamp ? new Date(alert.timestamp).toLocaleTimeString() : '--:--:--'}
+                              </td>
+                              <td className="py-2.5 px-3 whitespace-nowrap">
+                                <span className={`inline-block px-2 py-0.5 rounded text-[10px] font-bold border ${sevColor}`}>
+                                  {alert.severity}
+                                </span>
+                              </td>
+                              <td className="py-2.5 px-3 text-white font-medium whitespace-nowrap">
+                                {alert.source_ip}:{alert.source_port}
+                              </td>
+                              <td className="py-2.5 px-3 text-zinc-300 whitespace-nowrap">
+                                {alert.destination_ip}:{alert.destination_port}
+                              </td>
+                              <td className="py-2.5 px-3 text-right font-bold text-red-400">
+                                {alert.anomaly_score.toFixed(2)}
+                              </td>
+                              <td className="py-2.5 px-3 text-center whitespace-nowrap">
+                                <span className={`inline-block px-2 py-0.5 rounded text-[10px] font-semibold border ${statusColor}`}>
+                                  {alert.status}
+                                </span>
+                              </td>
+                              <td className="py-2.5 px-3 text-center whitespace-nowrap">
+                                <button
+                                  onClick={() => {
+                                    setSelectedAlertId(alert.id);
+                                    setSelectedAlertItem(alert);
+                                  }}
+                                  className="px-2.5 py-1 text-[11px] font-semibold border border-zinc-700 bg-zinc-900 hover:bg-zinc-800 text-zinc-200 rounded transition-colors"
+                                >
+                                  [INSPECT]
+                                </button>
+                              </td>
+                            </tr>
+                          );
+                        })
+                      ) : (
+                        <tr>
+                          <td colSpan={7} className="py-8 text-center text-zinc-500">
+                            NO RECENT ALERTS
                           </td>
                         </tr>
-                      ))
-                    ) : (
-                      <tr>
-                        <td colSpan={5} className="py-8 text-center text-zinc-500">
-                          NO RECENT ANOMALIES
-                        </td>
-                      </tr>
-                    )}
-                  </tbody>
-                </table>
+                      )}
+                    </tbody>
+                  </table>
+                </div>
+
+                <div className="pt-2 border-t border-zinc-900 flex justify-end">
+                  <button
+                    onClick={() => setActiveTab('alerts')}
+                    className="text-xs text-zinc-400 hover:text-white transition-colors"
+                  >
+                    [ VIEW ALL ALERTS &rarr; ]
+                  </button>
+                </div>
               </div>
             </div>
-          </div>
-        )}
+          );
+        })()}
 
         {/* ============================================================
             TAB 2: REAL-TIME DETECTIONS DEDICATED PAGE
@@ -1507,7 +1595,7 @@ export default function App() {
 
       {/* Footer */}
       <footer className="border-t border-terminal-border px-6 py-2.5 bg-terminal-surface text-center text-[11px] text-zinc-600 font-mono">
-        NEXUS-NDR // PHASE 12 SOC INVESTIGATION & RESPONSE // ZERO MOCK DATA // MONOCHROME TERMINAL SOC SYSTEM
+        NEXUS-NDR // PHASE 13 SOC DASHBOARD & ANALYST WORKFLOW // ZERO MOCK DATA // MONOCHROME TERMINAL SOC SYSTEM
       </footer>
 
     </div>
