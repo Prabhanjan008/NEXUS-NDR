@@ -9,19 +9,25 @@ NEXUS-NDR is a production-grade Network Detection and Response (NDR) platform de
 
 ```text
 ================================================================================
-STATUS: PHASE 1 & PHASE 2 COMPLETE (100% OPERATIONAL & VERIFIED)
-NEXT:   PHASE 3 / PHASE 4 — AI / MACHINE LEARNING ANOMALY DETECTION ENGINE
+STATUS: PHASES 1 THROUGH 10 COMPLETE (100% OPERATIONAL & VERIFIED)
+PIPELINE: REAL-TIME CONTINUOUS LIVE CAPTURE -> 5-TUPLE AGGREGATION -> ML SCORING
+MODEL: ISOLATION FOREST (iso_forest_v1) | CALIBRATION: calibration_v1 (P97 = 0.6176)
+TEST SUITE: 79 TESTS PASSING (100%)
 ================================================================================
 ```
 
 | Phase | Description | Status |
 | :--- | :--- | :--- |
 | **Phase 1** | Project Architecture, Database Models, FastAPI Scaffolding, React Frontend Foundation | **COMPLETE** |
-| **Phase 2** | Network Data Ingestion, Cleaning, Normalization, Feature Engineering, Device Discovery & Live Physical Sniffer | **COMPLETE** |
-| **Phase 3** | Baseline Behavior Profiling & Unsupervised ML Anomaly Detection Engine (Isolation Forest) | *Upcoming* |
-| **Phase 4** | Risk & Severity Engine, Threat Scoring, and Alert Management Engine | *Upcoming* |
-| **Phase 5** | Deep SOC Investigation Dossier, Timeline Views, and Mitigation Response Actions | *Upcoming* |
-| **Phase 6** | End-to-End Simulation of Novel Cyber Threats (e.g., IoT External C2 Egress) | *Upcoming* |
+| **Phase 2** | Network Data Ingestion, Cleaning, Normalization, Feature Engineering, Device Discovery | **COMPLETE** |
+| **Phase 3** | LIVE / TEST Database Separation & Synthetic Traffic Ingestion Quarantine | **COMPLETE** |
+| **Phase 4** | Real Physical Packet Capture via Scapy & Npcap on Authorized Interfaces | **COMPLETE** |
+| **Phase 5** | 5-Tuple Network Flow Aggregation Engine (`source_type = 'LIVE'`) | **COMPLETE** |
+| **Phase 6** | Continuous Autonomous Live Network Flow Monitoring & Background Ingestion | **COMPLETE** |
+| **Phase 7** | Real LIVE ML Feature Extraction Pipeline (Canonical 9 Features, RobustScaler) | **COMPLETE** |
+| **Phase 8** | Real Isolation Forest Anomaly Model Training & Model Versioning (`iso_forest_v1`) | **COMPLETE** |
+| **Phase 9** | Baseline Behavior Profiling & Anomaly Threshold Calibration (`calibration_v1`, Cutoff: 0.6176) | **COMPLETE** |
+| **Phase 10**| Real-Time Live Anomaly Detection Engine (Online Flow Scoring, API & Live Verification) | **COMPLETE** |
 
 ---
 
