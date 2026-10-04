@@ -489,7 +489,8 @@ class ContinuousLiveMonitor:
         self._stop_event = threading.Event()
         self._worker_thread: Optional[threading.Thread] = None
         self._flusher_thread: Optional[threading.Thread] = None
-        self._lock = threading.Lock()
+        self._lock = threading.RLock()
+
 
     def get_status(self) -> Dict[str, Any]:
         with self._lock:

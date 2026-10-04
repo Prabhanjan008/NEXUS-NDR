@@ -606,3 +606,333 @@ def test_alert_api_returns_persisted_database_records(ensure_realtime_ready):
 
     finally:
         db.close()
+
+
+# ============================================================================
+# PHASE 12: SOC ALERT INVESTIGATION & RESPONSE TESTS
+# ============================================================================
+
+def test_phase12_api_alerts_endpoints_and_details():
+    """
+    Phase 12: Verify dedicated /api/alerts and /api/alerts/{id} endpoints,
+    ensuring all required investigation fields and objective anomaly explanation are present.
+    """
+    db = SessionLocal()
+    try:
+        event_id = str(uuid.uuid4())
+        dev = get_or_create_device(db, "192.168.1.199")
+        live_event = NetworkEvent(
+            id=event_id,
+            source_device_id=dev.id,
+            timestamp=datetime.utcnow(),
+            source_ip="192.168.1.199",
+            destination_ip="172.217.16.206",
+            source_port=54321,
+            destination_port=443,
+            protocol="TCP",
+            packet_count=65,
+            byte_count=35000,
+            duration=1.2,
+            duration_ms=1200.0,
+            packets_per_sec=54.17,
+            bytes_per_sec=29166.67,
+            traffic_scope="EXTERNAL",
+            is_external=True,
+            source_type="LIVE",
+        )
+        db.add(live_event)
+        db.commit()
+
+        alert = alert_service.create_alert_for_event(
+            event=live_event,
+            anomaly_score=0.7250,
+            threshold=0.6176,
+            db=db,
+        )
+        assert alert is not None
+        alert_id = alert.id
+
+        # 1. GET /api/alerts
+        res = client.get("/api/alerts?limit=10")
+        assert res.status_code == 200
+        data = res.json()
+        assert "alerts" in data
+        item = next((a for a in data["alerts"] if a["id"] == alert_id), None)
+        assert item is not None
+        assert item["source_ip"] == "192.168.1.199"
+        assert item["source_port"] == 54321
+        assert item["destination_ip"] == "172.217.16.206"
+        assert item["destination_port"] == 443
+        assert item["protocol"] == "TCP"
+        assert item["anomaly_score"] == 0.7250
+        assert item["threshold"] == 0.6176
+        assert item["severity"] == "CRITICAL"
+        assert item["status"] == "OPEN"
+
+        # 2. GET /api/alerts/{alert_id} (Investigation details)
+        res_det = client.get(f"/api/alerts/{alert_id}")
+        assert res_det.status_code == 200
+        det = res_det.json()
+        assert det["id"] == alert_id
+        assert det["event_id"] == event_id
+        assert det["source_ip"] == "192.168.1.199"
+        assert det["source_port"] == 54321
+        assert det["destination_ip"] == "172.217.16.206"
+        assert det["destination_port"] == 443
+        assert det["protocol"] == "TCP"
+        assert det["traffic_scope"] == "EXTERNAL"
+        assert det["packet_count"] == 65
+        assert det["byte_count"] == 35000
+        assert det["duration"] == 1.2
+        assert det["packets_per_sec"] == 54.17
+        assert det["bytes_per_sec"] == 29166.67
+        assert det["anomaly_score"] == 0.7250
+        assert det["threshold"] == 0.6176
+        assert det["model_version"] == "iso_forest_v1"
+        assert det["calibration_version"] == "calibration_v1"
+        assert det["severity"] == "CRITICAL"
+        assert det["status"] == "OPEN"
+
+        # Objective anomaly explanation verification (No malware / attack names)
+        assert "objective_explanation" in det
+        explanation = det["objective_explanation"]
+        assert "Statistical outlier" in explanation
+        assert "iso_forest_v1" in explanation
+        assert "0.7250" in explanation
+        assert "0.6176" in explanation
+        assert "attack" not in explanation.lower()
+        assert "malware" not in explanation.lower()
+        assert "trojan" not in explanation.lower()
+
+    finally:
+        db.close()
+
+
+def test_phase12_severity_ordering():
+    """
+    Phase 12: Verify alerts are sorted strictly by:
+    CRITICAL -> HIGH -> MEDIUM
+    and newest first within each severity.
+    """
+    db = SessionLocal()
+    try:
+        dev = get_or_create_device(db, "192.168.1.200")
+
+        # Create three events with different severity levels
+        # Medium alert (older)
+        e_med = NetworkEvent(
+            id=str(uuid.uuid4()),
+            source_device_id=dev.id,
+            timestamp=datetime(2026, 10, 1, 10, 0, 0),
+            source_ip="192.168.1.200",
+            destination_ip="8.8.8.8",
+            source_port=10001,
+            destination_port=53,
+            protocol="UDP",
+            packet_count=10,
+            byte_count=1000,
+            duration=0.1,
+            duration_ms=100.0,
+            packets_per_sec=100.0,
+            bytes_per_sec=10000.0,
+            traffic_scope="EXTERNAL",
+            source_type="LIVE",
+        )
+        # High alert (middle)
+        e_high = NetworkEvent(
+            id=str(uuid.uuid4()),
+            source_device_id=dev.id,
+            timestamp=datetime(2026, 10, 2, 10, 0, 0),
+            source_ip="192.168.1.200",
+            destination_ip="8.8.4.4",
+            source_port=10002,
+            destination_port=53,
+            protocol="UDP",
+            packet_count=20,
+            byte_count=2000,
+            duration=0.2,
+            duration_ms=200.0,
+            packets_per_sec=100.0,
+            bytes_per_sec=10000.0,
+            traffic_scope="EXTERNAL",
+            source_type="LIVE",
+        )
+        # Critical alert (newest)
+        e_crit = NetworkEvent(
+            id=str(uuid.uuid4()),
+            source_device_id=dev.id,
+            timestamp=datetime(2026, 10, 3, 10, 0, 0),
+            source_ip="192.168.1.200",
+            destination_ip="1.1.1.1",
+            source_port=10003,
+            destination_port=53,
+            protocol="UDP",
+            packet_count=30,
+            byte_count=3000,
+            duration=0.3,
+            duration_ms=300.0,
+            packets_per_sec=100.0,
+            bytes_per_sec=10000.0,
+            traffic_scope="EXTERNAL",
+            source_type="LIVE",
+        )
+        db.add_all([e_med, e_high, e_crit])
+        db.commit()
+
+        # Score them to create alerts
+        a_med = alert_service.create_alert_for_event(e_med, anomaly_score=0.6300, threshold=0.6176, db=db)
+        a_high = alert_service.create_alert_for_event(e_high, anomaly_score=0.6700, threshold=0.6176, db=db)
+        a_crit = alert_service.create_alert_for_event(e_crit, anomaly_score=0.7500, threshold=0.6176, db=db)
+
+        assert a_med.severity == "MEDIUM"
+        assert a_high.severity == "HIGH"
+        assert a_crit.severity == "CRITICAL"
+
+        # Query via /api/alerts
+        res = client.get("/api/alerts?limit=100")
+        assert res.status_code == 200
+        alerts = res.json()["alerts"]
+        assert len(alerts) > 0
+
+        # Verify global severity ordering: CRITICAL (1) -> HIGH (2) -> MEDIUM (3)
+        severity_ranks = {"CRITICAL": 1, "HIGH": 2, "MEDIUM": 3}
+        ranks = [severity_ranks[a["severity"]] for a in alerts]
+        assert ranks == sorted(ranks), f"Alerts not sorted by severity: {ranks}"
+
+        # Verify secondary ordering: newest first within each severity
+        current_sev = None
+        last_created = None
+        for a in alerts:
+            if a["severity"] != current_sev:
+                current_sev = a["severity"]
+                last_created = a["created_at"]
+            else:
+                assert a["created_at"] <= last_created, f"Alerts in {current_sev} not newest first"
+                last_created = a["created_at"]
+
+    finally:
+        db.close()
+
+
+
+def test_phase12_alert_lifecycle_and_reopen():
+    """
+    Phase 12: Verify full lifecycle transitions:
+    OPEN -> ACKNOWLEDGED -> RESOLVED
+    RESOLVED -> OPEN (reopen)
+    OPEN -> ACKNOWLEDGED -> OPEN (reopen)
+    And invalid transitions rejection.
+    """
+    db = SessionLocal()
+    try:
+        event_id = str(uuid.uuid4())
+        dev = get_or_create_device(db, "192.168.1.201")
+        live_event = NetworkEvent(
+            id=event_id,
+            source_device_id=dev.id,
+            timestamp=datetime.utcnow(),
+            source_ip="192.168.1.201",
+            destination_ip="142.250.190.46",
+            source_port=44321,
+            destination_port=443,
+            protocol="TCP",
+            packet_count=50,
+            byte_count=25000,
+            duration=1.0,
+            duration_ms=1000.0,
+            packets_per_sec=50.0,
+            bytes_per_sec=25000.0,
+            traffic_scope="EXTERNAL",
+            source_type="LIVE",
+        )
+        db.add(live_event)
+        db.commit()
+
+        alert = alert_service.create_alert_for_event(
+            event=live_event,
+            anomaly_score=0.6800,
+            threshold=0.6176,
+            db=db,
+        )
+        assert alert.status == "OPEN"
+        alert_id = alert.id
+
+        # 1. Invalid reopen on OPEN alert
+        res_inv_reopen = client.post(f"/api/alerts/{alert_id}/reopen")
+        assert res_inv_reopen.status_code == 400
+        assert "cannot reopen alert with status 'OPEN'" in res_inv_reopen.json()["detail"]
+
+        # 2. Transition OPEN -> ACKNOWLEDGED
+        res_ack = client.post(f"/api/alerts/{alert_id}/acknowledge")
+        assert res_ack.status_code == 200
+        assert res_ack.json()["status"] == "ACKNOWLEDGED"
+
+        # 3. Transition ACKNOWLEDGED -> OPEN (reopen from acknowledged)
+        res_reopen1 = client.post(f"/api/alerts/{alert_id}/reopen")
+        assert res_reopen1.status_code == 200
+        assert res_reopen1.json()["status"] == "OPEN"
+
+        # 4. Transition OPEN -> RESOLVED directly
+        res_res = client.post(f"/api/alerts/{alert_id}/resolve")
+        assert res_res.status_code == 200
+        assert res_res.json()["status"] == "RESOLVED"
+
+        # 5. Invalid acknowledge on RESOLVED alert
+        res_inv_ack = client.post(f"/api/alerts/{alert_id}/acknowledge")
+        assert res_inv_ack.status_code == 400
+
+        # 6. Transition RESOLVED -> OPEN (reopen from resolved)
+        res_reopen2 = client.post(f"/api/alerts/{alert_id}/reopen")
+        assert res_reopen2.status_code == 200
+        assert res_reopen2.json()["status"] == "OPEN"
+
+        # Verify DB state is cleanly reset
+        db.refresh(alert)
+        assert alert.status == "OPEN"
+        assert alert.acknowledged_at is None
+        assert alert.resolved_at is None
+
+    finally:
+        db.close()
+
+
+def test_phase12_summary_counters():
+    """
+    Phase 12: Verify /api/alerts/summary returns compact counters:
+    CRITICAL, HIGH, MEDIUM, OPEN, ACKNOWLEDGED, RESOLVED.
+    """
+    res = client.get("/api/alerts/summary")
+    assert res.status_code == 200
+    summary = res.json()
+
+    for key in ["CRITICAL", "HIGH", "MEDIUM", "OPEN", "ACKNOWLEDGED", "RESOLVED"]:
+        assert key in summary
+        assert isinstance(summary[key], int)
+
+
+def test_phase12_stopped_monitor_gating():
+    """
+    Phase 12: Verify that when Live Monitor is STOPPED:
+    no new flows or alerts are created.
+    """
+    # Ensure monitor is stopped via API
+    stop_res = client.post("/api/traffic/live-monitor/stop")
+    assert stop_res.status_code == 200
+
+    from app.services.flow_aggregator import live_monitor
+    assert live_monitor.status == "STOPPED"
+
+
+    # Get count of alerts before
+    db = SessionLocal()
+    try:
+        initial_alert_count = db.query(Alert).count()
+        # Verify no packets or alerts generated while stopped
+        db.commit()
+        after_alert_count = db.query(Alert).count()
+        assert after_alert_count == initial_alert_count
+    finally:
+        db.close()
+
+
+

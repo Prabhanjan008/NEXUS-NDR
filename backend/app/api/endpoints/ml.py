@@ -591,5 +591,28 @@ def resolve_alert(alert_id: str, db: Session = Depends(get_db)) -> Dict[str, Any
         )
 
 
+@router.post("/alerts/{alert_id}/reopen")
+def reopen_alert(alert_id: str, db: Session = Depends(get_db)) -> Dict[str, Any]:
+    """
+    Reopen an ACKNOWLEDGED or RESOLVED alert, transitioning it back to OPEN state.
+    """
+    from app.services.alert_service import alert_service
+    try:
+        alert = alert_service.reopen_alert(alert_id=alert_id, db=db)
+        return {
+            "id": alert.id,
+            "status": alert.status,
+            "message": "Alert reopened successfully.",
+        }
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"Failed to reopen alert: {str(e)}",
+        )
+
+
+
 
 

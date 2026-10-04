@@ -2,6 +2,7 @@ import uuid
 import logging
 from datetime import datetime
 from typing import Optional, Dict, Any, List
+from sqlalchemy import case
 from sqlalchemy.orm import Session
 from sqlalchemy.exc import IntegrityError
 from fastapi import HTTPException, status
@@ -12,11 +13,11 @@ from app.models.network_event import NetworkEvent
 
 logger = logging.getLogger(__name__)
 
-# Valid state transitions for SOC Alert Lifecycle
+# Valid state transitions for SOC Alert Lifecycle (Phase 12: supports reopen)
 VALID_STATUS_TRANSITIONS = {
     "OPEN": ["ACKNOWLEDGED", "RESOLVED"],
-    "ACKNOWLEDGED": ["RESOLVED"],
-    "RESOLVED": [],  # Terminal state
+    "ACKNOWLEDGED": ["RESOLVED", "OPEN"],
+    "RESOLVED": ["OPEN"],
 }
 
 
@@ -199,6 +200,41 @@ class AlertService:
             if owns_session:
                 db.close()
 
+    def reopen_alert(self, alert_id: str, db: Optional[Session] = None) -> Alert:
+        """
+        Transitions an alert from ACKNOWLEDGED or RESOLVED back to OPEN.
+        Clears acknowledged_at / resolved_at timestamps.
+        """
+        owns_session = False
+        if db is None:
+            db = SessionLocal()
+            owns_session = True
+
+        try:
+            alert = db.query(Alert).filter(Alert.id == alert_id).first()
+            if not alert:
+                raise HTTPException(
+                    status_code=status.HTTP_404_NOT_FOUND,
+                    detail=f"Alert with id '{alert_id}' not found.",
+                )
+
+            if "OPEN" not in VALID_STATUS_TRANSITIONS.get(alert.status, []):
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail=f"Invalid status transition: cannot reopen alert with status '{alert.status}'.",
+                )
+
+            alert.status = "OPEN"
+            alert.acknowledged_at = None
+            alert.resolved_at = None
+            db.commit()
+            db.refresh(alert)
+            logger.info(f"[ALERT REOPENED] ID: {alert.id} reset to OPEN")
+            return alert
+        finally:
+            if owns_session:
+                db.close()
+
     def get_alerts(
         self,
         limit: int = 50,
@@ -228,8 +264,14 @@ class AlertService:
                 query = query.filter(Alert.severity == severity_filter.upper())
 
             total_count = query.count()
+            severity_order = case(
+                (Alert.severity == "CRITICAL", 1),
+                (Alert.severity == "HIGH", 2),
+                (Alert.severity == "MEDIUM", 3),
+                else_=4,
+            )
             rows = (
-                query.order_by(Alert.created_at.desc())
+                query.order_by(severity_order.asc(), Alert.created_at.desc())
                 .offset(offset)
                 .limit(limit)
                 .all()
@@ -299,6 +341,43 @@ class AlertService:
                 return None
 
             alert, event = row
+
+            from app.models.calibration import CalibrationResult
+            from app.models.anomaly import Anomaly
+
+            calib = (
+                db.query(CalibrationResult)
+                .filter(
+                    CalibrationResult.event_id == alert.event_id,
+                    CalibrationResult.model_version == alert.model_version,
+                )
+                .first()
+            )
+            anomaly_rec = (
+                db.query(Anomaly)
+                .filter(
+                    Anomaly.event_id == alert.event_id,
+                    Anomaly.model_version == alert.model_version,
+                )
+                .first()
+            )
+
+            explanation_dict = {}
+            if calib and calib.explanation:
+                explanation_dict = calib.explanation
+            elif anomaly_rec and anomaly_rec.deviation_factors:
+                explanation_dict = anomaly_rec.deviation_factors
+
+            delta = round(alert.anomaly_score - alert.threshold, 4)
+            objective_explanation = (
+                f"Statistical outlier identified by {alert.model_version}. "
+                f"Continuous anomaly score of {alert.anomaly_score:.4f} exceeds calibrated baseline threshold {alert.threshold:.4f} "
+                f"(delta: +{delta:.4f}). "
+                f"Observed 5-tuple flow ({event.source_ip}:{event.source_port} -> {event.destination_ip}:{event.destination_port}, "
+                f"{event.protocol} {event.traffic_scope}) demonstrated unusual distribution in feature space "
+                f"({event.packet_count} packets, {event.byte_count} bytes, duration {event.duration}s)."
+            )
+
             return {
                 "id": alert.id,
                 "event_id": alert.event_id,
@@ -326,6 +405,9 @@ class AlertService:
                 "resolved_at": alert.resolved_at.isoformat() if alert.resolved_at else None,
                 "model_version": alert.model_version,
                 "calibration_version": alert.calibration_version,
+                "explanation": explanation_dict,
+                "objective_explanation": objective_explanation,
+                "anomaly_explanation": objective_explanation,
             }
         finally:
             if owns_session:
@@ -357,6 +439,12 @@ class AlertService:
                 "medium_count": med_count,
                 "high_count": high_count,
                 "critical_count": crit_count,
+                "OPEN": open_count,
+                "ACKNOWLEDGED": ack_count,
+                "RESOLVED": res_count,
+                "MEDIUM": med_count,
+                "HIGH": high_count,
+                "CRITICAL": crit_count,
             }
         finally:
             if owns_session:

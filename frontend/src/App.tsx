@@ -33,6 +33,8 @@ import {
   DetectionResultItem,
 } from './components/detection/RealtimeDetectionPanel';
 import { FlowInvestigationModal } from './components/detection/FlowInvestigationModal';
+import { AlertInvestigationPanel } from './components/alerts/AlertInvestigationPanel';
+
 
 interface DashboardStats {
   status: string;
@@ -119,6 +121,12 @@ export interface AlertSummary {
   medium_count: number;
   high_count: number;
   critical_count: number;
+  OPEN?: number;
+  ACKNOWLEDGED?: number;
+  RESOLVED?: number;
+  MEDIUM?: number;
+  HIGH?: number;
+  CRITICAL?: number;
 }
 
 function formatBytes(bytes: number): string {
@@ -138,12 +146,15 @@ export default function App() {
   const [error, setError] = useState<string | null>(null);
   const [lastCheck, setLastCheck] = useState<string>('');
 
-  // Phase 11 Real Alert Management State
+  // Phase 12 Real Alert Investigation & Response State
   const [alertsSummary, setAlertsSummary] = useState<AlertSummary | null>(null);
   const [alertsList, setAlertsList] = useState<AlertItem[]>([]);
   const [alertStatusFilter, setAlertStatusFilter] = useState<'ALL' | 'OPEN' | 'ACKNOWLEDGED' | 'RESOLVED'>('ALL');
   const [alertSeverityFilter, setAlertSeverityFilter] = useState<'ALL' | 'MEDIUM' | 'HIGH' | 'CRITICAL'>('ALL');
   const [alertActionLoading, setAlertActionLoading] = useState<string | null>(null);
+  const [selectedAlertId, setSelectedAlertId] = useState<string | null>(null);
+  const [selectedAlertItem, setSelectedAlertItem] = useState<AlertItem | null>(null);
+
 
   // Phase 10 Real-Time Anomaly Detection State
   const [detectionStatus, setDetectionStatus] = useState<DetectionStatus | null>(null);
@@ -267,9 +278,9 @@ export default function App() {
         console.error('Failed to fetch recent anomalies:', anomErr);
       }
 
-      // 8. Fetch Real Persistent Alerts Summary (Phase 11 - read-only)
+      // 8. Fetch Real Persistent Alerts Summary (Phase 12 - read-only)
       try {
-        const alertSumRes = await fetch('/api/ml/alerts/summary');
+        const alertSumRes = await fetch('/api/alerts/summary');
         if (alertSumRes.ok) {
           const sumData: AlertSummary = await alertSumRes.json();
           setAlertsSummary(sumData);
@@ -278,13 +289,13 @@ export default function App() {
         console.error('Failed to fetch alerts summary:', sumErr);
       }
 
-      // 9. Fetch Real Persistent Alerts List (Phase 11 - read-only)
+      // 9. Fetch Real Persistent Alerts List (Phase 12 - read-only)
       try {
         const params = new URLSearchParams();
         params.append('limit', '50');
         if (alertStatusFilter !== 'ALL') params.append('status', alertStatusFilter);
         if (alertSeverityFilter !== 'ALL') params.append('severity', alertSeverityFilter);
-        const alertsRes = await fetch(`/api/ml/alerts?${params.toString()}`);
+        const alertsRes = await fetch(`/api/alerts?${params.toString()}`);
         if (alertsRes.ok) {
           const alertData = await alertsRes.json();
           setAlertsList(alertData.alerts || alertData.items || []);
@@ -304,7 +315,7 @@ export default function App() {
   const handleAcknowledgeAlert = async (alertId: string) => {
     try {
       setAlertActionLoading(alertId);
-      const res = await fetch(`/api/ml/alerts/${alertId}/acknowledge`, { method: 'POST' });
+      const res = await fetch(`/api/alerts/${alertId}/acknowledge`, { method: 'POST' });
       if (res.ok) {
         await fetchData();
       }
@@ -318,7 +329,7 @@ export default function App() {
   const handleResolveAlert = async (alertId: string) => {
     try {
       setAlertActionLoading(alertId);
-      const res = await fetch(`/api/ml/alerts/${alertId}/resolve`, { method: 'POST' });
+      const res = await fetch(`/api/alerts/${alertId}/resolve`, { method: 'POST' });
       if (res.ok) {
         await fetchData();
       }
@@ -328,6 +339,21 @@ export default function App() {
       setAlertActionLoading(null);
     }
   };
+
+  const handleReopenAlert = async (alertId: string) => {
+    try {
+      setAlertActionLoading(alertId);
+      const res = await fetch(`/api/alerts/${alertId}/reopen`, { method: 'POST' });
+      if (res.ok) {
+        await fetchData();
+      }
+    } catch (err: any) {
+      console.error('Error reopening alert:', err);
+    } finally {
+      setAlertActionLoading(null);
+    }
+  };
+
 
   useEffect(() => {
     fetchData();
@@ -736,7 +762,7 @@ export default function App() {
               </div>
             </div>
 
-            {/* REAL PERSISTENT ALERT SUMMARY (Phase 11 Requirement 9) */}
+            {/* REAL PERSISTENT ALERT SUMMARY (Phase 12 Requirement 4) */}
             <div className="terminal-card p-4 rounded-sm">
               <div className="flex items-center justify-between border-b border-terminal-border pb-2.5 mb-3">
                 <div className="flex items-center space-x-2">
@@ -757,29 +783,40 @@ export default function App() {
                   <ArrowUpRight className="w-3.5 h-3.5" />
                 </button>
               </div>
-              <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+              <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5">
                 <div className="bg-zinc-950/60 border border-zinc-800 p-2.5 rounded">
-                  <span className="text-[10px] text-zinc-500 uppercase block font-medium">OPEN ALERTS</span>
-                  <span className="text-lg font-bold text-white mt-0.5 block">{alertsSummary?.total_open ?? 0}</span>
+                  <span className="text-[10px] text-red-400 uppercase block font-semibold">CRITICAL</span>
+                  <span className="text-xl font-bold text-red-400 mt-0.5 block">{alertsSummary?.critical_count ?? 0}</span>
+                  <span className="text-[10px] text-zinc-500 block">Score &ge; 0.70</span>
+                </div>
+                <div className="bg-zinc-950/60 border border-zinc-800 p-2.5 rounded">
+                  <span className="text-[10px] text-orange-400 uppercase block font-semibold">HIGH</span>
+                  <span className="text-xl font-bold text-orange-400 mt-0.5 block">{alertsSummary?.high_count ?? 0}</span>
+                  <span className="text-[10px] text-zinc-500 block">0.65 &le; s &lt; 0.70</span>
+                </div>
+                <div className="bg-zinc-950/60 border border-zinc-800 p-2.5 rounded">
+                  <span className="text-[10px] text-amber-400 uppercase block font-semibold">MEDIUM</span>
+                  <span className="text-xl font-bold text-amber-400 mt-0.5 block">{alertsSummary?.medium_count ?? 0}</span>
+                  <span className="text-[10px] text-zinc-500 block">0.6176 &le; s &lt; 0.65</span>
+                </div>
+                <div className="bg-zinc-950/60 border border-zinc-800 p-2.5 rounded">
+                  <span className="text-[10px] text-zinc-400 uppercase block font-semibold">OPEN</span>
+                  <span className="text-xl font-bold text-white mt-0.5 block">{alertsSummary?.total_open ?? 0}</span>
                   <span className="text-[10px] text-zinc-500 block">Pending triage</span>
                 </div>
                 <div className="bg-zinc-950/60 border border-zinc-800 p-2.5 rounded">
-                  <span className="text-[10px] text-amber-400/90 uppercase block font-medium">MEDIUM SEVERITY</span>
-                  <span className="text-lg font-bold text-amber-400 mt-0.5 block">{alertsSummary?.medium_count ?? 0}</span>
-                  <span className="text-[10px] text-zinc-500 block">0.6176 &le; Score &lt; 0.65</span>
+                  <span className="text-[10px] text-blue-400 uppercase block font-semibold">ACKNOWLEDGED</span>
+                  <span className="text-xl font-bold text-blue-400 mt-0.5 block">{alertsSummary?.total_acknowledged ?? 0}</span>
+                  <span className="text-[10px] text-zinc-500 block">Investigating</span>
                 </div>
                 <div className="bg-zinc-950/60 border border-zinc-800 p-2.5 rounded">
-                  <span className="text-[10px] text-orange-400/90 uppercase block font-medium">HIGH SEVERITY</span>
-                  <span className="text-lg font-bold text-orange-400 mt-0.5 block">{alertsSummary?.high_count ?? 0}</span>
-                  <span className="text-[10px] text-zinc-500 block">0.65 &le; Score &lt; 0.70</span>
-                </div>
-                <div className="bg-zinc-950/60 border border-zinc-800 p-2.5 rounded">
-                  <span className="text-[10px] text-red-400/90 uppercase block font-medium">CRITICAL SEVERITY</span>
-                  <span className="text-lg font-bold text-red-400 mt-0.5 block">{alertsSummary?.critical_count ?? 0}</span>
-                  <span className="text-[10px] text-zinc-500 block">Score &ge; 0.70</span>
+                  <span className="text-[10px] text-emerald-400 uppercase block font-semibold">RESOLVED</span>
+                  <span className="text-xl font-bold text-emerald-400 mt-0.5 block">{alertsSummary?.total_resolved ?? 0}</span>
+                  <span className="text-[10px] text-zinc-500 block">Remediated</span>
                 </div>
               </div>
             </div>
+
 
             {/* RECENT ANOMALIES (Clean compact table on Main Dashboard) */}
             <div className="terminal-card p-5 rounded-sm space-y-3">
@@ -993,12 +1030,13 @@ export default function App() {
                 <table className="w-full text-left text-xs">
                   <thead className="sticky top-0 bg-terminal-surface border-b border-terminal-border">
                     <tr className="text-zinc-500 text-[11px]">
-                      <th className="py-2.5 px-3">CREATED</th>
-                      <th className="py-2.5 px-3">SOURCE FLOW</th>
-                      <th className="py-2.5 px-3">DESTINATION</th>
-                      <th className="py-2.5 px-3">PROTO</th>
+                      <th className="py-2.5 px-3">TIMESTAMP</th>
                       <th className="py-2.5 px-3">SEVERITY</th>
-                      <th className="py-2.5 px-3 text-right">SCORE / THRESH</th>
+                      <th className="py-2.5 px-3">SOURCE IP:PORT</th>
+                      <th className="py-2.5 px-3">DESTINATION IP:PORT</th>
+                      <th className="py-2.5 px-3">PROTOCOL</th>
+                      <th className="py-2.5 px-3 text-right">ANOMALY SCORE</th>
+                      <th className="py-2.5 px-3 text-right">THRESHOLD</th>
                       <th className="py-2.5 px-3 text-center">STATUS</th>
                       <th className="py-2.5 px-3 text-center">ACTIONS</th>
                     </tr>
@@ -1023,9 +1061,21 @@ export default function App() {
                         const isActionBusy = alertActionLoading === alert.id;
 
                         return (
-                          <tr key={alert.id} className="hover:bg-zinc-900/50 transition-colors">
+                          <tr
+                            key={alert.id}
+                            onClick={() => {
+                              setSelectedAlertId(alert.id);
+                              setSelectedAlertItem(alert);
+                            }}
+                            className="hover:bg-zinc-900/60 transition-colors cursor-pointer"
+                          >
                             <td className="py-2.5 px-3 text-zinc-400 text-[11px] whitespace-nowrap">
                               {alert.timestamp ? new Date(alert.timestamp).toLocaleTimeString() : '--:--:--'}
+                            </td>
+                            <td className="py-2.5 px-3 whitespace-nowrap">
+                              <span className={`inline-block px-2 py-0.5 rounded text-[10px] font-bold border ${sevColor}`}>
+                                {alert.severity}
+                              </span>
                             </td>
                             <td className="py-2.5 px-3 text-white font-medium whitespace-nowrap">
                               {alert.source_ip}:{alert.source_port}
@@ -1036,44 +1086,77 @@ export default function App() {
                             <td className="py-2.5 px-3 text-zinc-300 font-semibold">
                               {alert.protocol}
                             </td>
-                            <td className="py-2.5 px-3 whitespace-nowrap">
-                              <span className={`inline-block px-2 py-0.5 rounded text-[10px] font-bold border ${sevColor}`}>
-                                {alert.severity}
-                              </span>
-                            </td>
                             <td className="py-2.5 px-3 text-right font-bold text-red-400 font-mono whitespace-nowrap">
-                              {alert.anomaly_score.toFixed(4)} <span className="text-zinc-600 text-[10px]">/ {alert.threshold.toFixed(4)}</span>
+                              {alert.anomaly_score.toFixed(4)}
+                            </td>
+                            <td className="py-2.5 px-3 text-right font-mono text-zinc-400 text-[11px] whitespace-nowrap">
+                              {alert.threshold.toFixed(4)}
                             </td>
                             <td className="py-2.5 px-3 text-center whitespace-nowrap">
                               <span className={`inline-block px-2 py-0.5 rounded text-[10px] font-semibold border ${statusColor}`}>
                                 {alert.status}
                               </span>
                             </td>
-                            <td className="py-2.5 px-3 text-center whitespace-nowrap">
+                            <td className="py-2.5 px-3 text-center whitespace-nowrap" onClick={(e) => e.stopPropagation()}>
                               <div className="flex items-center justify-center space-x-1.5">
                                 {alert.status === 'OPEN' && (
-                                  <button
-                                    onClick={() => handleAcknowledgeAlert(alert.id)}
-                                    disabled={isActionBusy}
-                                    className="px-2 py-0.5 text-[10px] bg-blue-950/60 hover:bg-blue-900 border border-blue-800 text-blue-300 rounded font-medium transition-colors disabled:opacity-50"
-                                  >
-                                    ACK
-                                  </button>
+                                  <>
+                                    <button
+                                      onClick={() => handleAcknowledgeAlert(alert.id)}
+                                      disabled={isActionBusy}
+                                      className="px-2 py-0.5 text-[10px] bg-blue-950/60 hover:bg-blue-900 border border-blue-800 text-blue-300 rounded font-medium transition-colors disabled:opacity-50"
+                                      title="Transition OPEN -> ACKNOWLEDGED"
+                                    >
+                                      ACK
+                                    </button>
+                                    <button
+                                      onClick={() => handleResolveAlert(alert.id)}
+                                      disabled={isActionBusy}
+                                      className="px-2 py-0.5 text-[10px] bg-emerald-950/60 hover:bg-emerald-900 border border-emerald-800 text-emerald-300 rounded font-medium transition-colors disabled:opacity-50"
+                                      title="Transition OPEN -> RESOLVED"
+                                    >
+                                      RESOLVE
+                                    </button>
+                                  </>
                                 )}
-                                {(alert.status === 'OPEN' || alert.status === 'ACKNOWLEDGED') && (
+                                {alert.status === 'ACKNOWLEDGED' && (
+                                  <>
+                                    <button
+                                      onClick={() => handleResolveAlert(alert.id)}
+                                      disabled={isActionBusy}
+                                      className="px-2 py-0.5 text-[10px] bg-emerald-950/60 hover:bg-emerald-900 border border-emerald-800 text-emerald-300 rounded font-medium transition-colors disabled:opacity-50"
+                                      title="Transition ACKNOWLEDGED -> RESOLVED"
+                                    >
+                                      RESOLVE
+                                    </button>
+                                    <button
+                                      onClick={() => handleReopenAlert(alert.id)}
+                                      disabled={isActionBusy}
+                                      className="px-2 py-0.5 text-[10px] bg-zinc-800 hover:bg-zinc-700 border border-zinc-600 text-zinc-300 rounded font-medium transition-colors disabled:opacity-50"
+                                      title="Transition ACKNOWLEDGED -> OPEN"
+                                    >
+                                      REOPEN
+                                    </button>
+                                  </>
+                                )}
+                                {alert.status === 'RESOLVED' && (
                                   <button
-                                    onClick={() => handleResolveAlert(alert.id)}
+                                    onClick={() => handleReopenAlert(alert.id)}
                                     disabled={isActionBusy}
-                                    className="px-2 py-0.5 text-[10px] bg-emerald-950/60 hover:bg-emerald-900 border border-emerald-800 text-emerald-300 rounded font-medium transition-colors disabled:opacity-50"
+                                    className="px-2 py-0.5 text-[10px] bg-zinc-800 hover:bg-zinc-700 border border-zinc-600 text-zinc-300 rounded font-medium transition-colors disabled:opacity-50"
+                                    title="Transition RESOLVED -> OPEN"
                                   >
-                                    RESOLVE
+                                    REOPEN
                                   </button>
                                 )}
                                 <button
-                                  onClick={() => setSelectedDetection(alert as any)}
+                                  onClick={() => {
+                                    setSelectedAlertId(alert.id);
+                                    setSelectedAlertItem(alert);
+                                  }}
                                   className="px-2 py-0.5 text-[10px] border border-zinc-700 bg-zinc-900 hover:bg-zinc-800 text-zinc-200 rounded transition-colors"
                                 >
-                                  INSPECT
+                                  INVESTIGATE
                                 </button>
                               </div>
                             </td>
@@ -1082,12 +1165,13 @@ export default function App() {
                       })
                     ) : (
                       <tr>
-                        <td colSpan={8} className="py-12 text-center text-zinc-500">
+                        <td colSpan={9} className="py-12 text-center text-zinc-500">
                           NO ALERTS FOUND MATCHING CRITERIA
                         </td>
                       </tr>
                     )}
                   </tbody>
+
                 </table>
               </div>
             </div>
@@ -1408,10 +1492,24 @@ export default function App() {
         onClose={() => setSelectedDetection(null)}
       />
 
+      {/* Alert Investigation Panel (Phase 12 SOC Investigation & Response) */}
+      {selectedAlertId && (
+        <AlertInvestigationPanel
+          alertId={selectedAlertId}
+          initialAlert={selectedAlertItem as any}
+          onClose={() => {
+            setSelectedAlertId(null);
+            setSelectedAlertItem(null);
+          }}
+          onAlertUpdated={fetchData}
+        />
+      )}
+
       {/* Footer */}
       <footer className="border-t border-terminal-border px-6 py-2.5 bg-terminal-surface text-center text-[11px] text-zinc-600 font-mono">
-        NEXUS-NDR // PHASE 10 SOC TERMINAL RESTORED // ZERO MOCK DATA // MONOCHROME TERMINAL SOC SYSTEM
+        NEXUS-NDR // PHASE 12 SOC INVESTIGATION & RESPONSE // ZERO MOCK DATA // MONOCHROME TERMINAL SOC SYSTEM
       </footer>
+
     </div>
   );
 }
