@@ -346,8 +346,41 @@ class AlertService:
                 .all()
             )
 
+            from app.services.threat_classifier_service import threat_classifier_service, THREAT_CATALOG
+
             items = []
             for alert, event in rows:
+                atk_type = getattr(alert, "attack_type", None)
+                mitre_id = getattr(alert, "mitre_id", None)
+                mitre_tactic = getattr(alert, "mitre_tactic", None)
+                confidence = getattr(alert, "confidence", None)
+                risk_score = getattr(alert, "risk_score", None)
+
+                if not atk_type:
+                    cls = threat_classifier_service.classify_flow(
+                        flow={
+                            "source_ip": event.source_ip,
+                            "destination_ip": event.destination_ip,
+                            "source_port": event.source_port,
+                            "destination_port": event.destination_port,
+                            "protocol": event.protocol,
+                            "traffic_scope": event.traffic_scope,
+                            "packet_count": event.packet_count,
+                            "byte_count": event.byte_count,
+                            "duration": event.duration,
+                            "packets_per_sec": event.packets_per_sec,
+                            "bytes_per_sec": event.bytes_per_sec,
+                        },
+                        anomaly_score=alert.anomaly_score,
+                        threshold=alert.threshold,
+                    )
+                    atk_type = cls["attack_type"]
+                    mitre_id = cls["mitre_id"]
+                    mitre_tactic = cls["mitre_tactic"]
+                    confidence = cls["confidence"]
+                    risk_score = cls["risk_score"]
+
+                meta = THREAT_CATALOG.get(atk_type, THREAT_CATALOG["ZERO_DAY_ANOMALY"])
                 items.append({
                     "id": alert.id,
                     "event_id": alert.event_id,
@@ -376,6 +409,12 @@ class AlertService:
                     "resolved_at": alert.resolved_at.isoformat() if alert.resolved_at else None,
                     "model_version": alert.model_version,
                     "calibration_version": alert.calibration_version,
+                    "attack_type": atk_type,
+                    "attack_label": meta["label"],
+                    "mitre_id": mitre_id or meta["mitre_id"],
+                    "mitre_tactic": mitre_tactic or meta["mitre_tactic"],
+                    "confidence": confidence,
+                    "risk_score": risk_score,
                 })
 
             return {
@@ -661,6 +700,26 @@ class AlertService:
 
             alert, event = row
 
+            from app.services.threat_classifier_service import threat_classifier_service
+
+            threat_cls = threat_classifier_service.classify_flow(
+                flow={
+                    "source_ip": event.source_ip,
+                    "destination_ip": event.destination_ip,
+                    "source_port": event.source_port,
+                    "destination_port": event.destination_port,
+                    "protocol": event.protocol,
+                    "traffic_scope": event.traffic_scope,
+                    "packet_count": event.packet_count,
+                    "byte_count": event.byte_count,
+                    "duration": event.duration,
+                    "packets_per_sec": event.packets_per_sec,
+                    "bytes_per_sec": event.bytes_per_sec,
+                },
+                anomaly_score=alert.anomaly_score,
+                threshold=alert.threshold,
+            )
+
             score_diff = round(alert.anomaly_score - alert.threshold, 4)
             diff_str = f"+{score_diff:.4f}" if score_diff >= 0 else f"{score_diff:.4f}"
             objective_explanation = (
@@ -701,6 +760,20 @@ class AlertService:
                 "explanation": objective_explanation,
                 "objective_explanation": objective_explanation,
                 "source_type": event.source_type,
+                # Phase 15: Hybrid Threat Intelligence & Feature Attribution
+                "attack_type": getattr(alert, "attack_type", None) or threat_cls["attack_type"],
+                "attack_label": threat_cls["attack_label"],
+                "mitre_id": getattr(alert, "mitre_id", None) or threat_cls["mitre_id"],
+                "mitre_tactic": getattr(alert, "mitre_tactic", None) or threat_cls["mitre_tactic"],
+                "mitre_technique": threat_cls["mitre_technique"],
+                "confidence": getattr(alert, "confidence", None) if getattr(alert, "confidence", None) is not None else threat_cls["confidence"],
+                "risk_score": getattr(alert, "risk_score", None) if getattr(alert, "risk_score", None) is not None else threat_cls["risk_score"],
+                "detection_source": threat_cls["detection_source"],
+                "threat_narrative": threat_cls["narrative"],
+                "remediation_steps": threat_cls["remediation_steps"],
+                "top_predictions": threat_cls["top_predictions"],
+                "feature_attributions": threat_cls["feature_attributions"],
+                "ip_intel": threat_cls["ip_intel"],
 
                 # Structured sections per SOC specification
                 "alert": {
@@ -733,6 +806,18 @@ class AlertService:
                     "difference": diff_str,
                     "model_version": alert.model_version,
                     "calibration_version": alert.calibration_version,
+                },
+                "threat_intelligence": {
+                    "attack_type": getattr(alert, "attack_type", None) or threat_cls["attack_type"],
+                    "attack_label": threat_cls["attack_label"],
+                    "mitre_id": getattr(alert, "mitre_id", None) or threat_cls["mitre_id"],
+                    "mitre_tactic": getattr(alert, "mitre_tactic", None) or threat_cls["mitre_tactic"],
+                    "mitre_technique": threat_cls["mitre_technique"],
+                    "confidence": threat_cls["confidence"],
+                    "risk_score": threat_cls["risk_score"],
+                    "remediation_steps": threat_cls["remediation_steps"],
+                    "feature_attributions": threat_cls["feature_attributions"],
+                    "ip_intel": threat_cls["ip_intel"],
                 },
             }
         finally:

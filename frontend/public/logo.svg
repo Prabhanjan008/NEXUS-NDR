@@ -1,0 +1,50 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" fill="none">
+  <!-- Outer Cyber Ring Segments -->
+  <path d="M 50 8 A 42 42 0 0 1 92 50" stroke="#3b82f6" stroke-width="3.5" stroke-linecap="round" stroke-dasharray="28 8 28 8" opacity="0.9"/>
+  <path d="M 92 50 A 42 42 0 0 1 50 92" stroke="#60a5fa" stroke-width="3.5" stroke-linecap="round" stroke-dasharray="28 8 28 8" opacity="0.9"/>
+  <path d="M 50 92 A 42 42 0 0 1 8 50" stroke="#3b82f6" stroke-width="3.5" stroke-linecap="round" stroke-dasharray="28 8 28 8" opacity="0.9"/>
+  <path d="M 8 50 A 42 42 0 0 1 50 8" stroke="#60a5fa" stroke-width="3.5" stroke-linecap="round" stroke-dasharray="28 8 28 8" opacity="0.9"/>
+
+  <!-- Left Brain Hemisphere Outline -->
+  <path d="M 46 22 C 38 22, 34 25, 30 28 C 24 33, 22 40, 22 48 C 22 56, 25 64, 30 70 C 35 76, 40 78, 46 78" 
+        stroke="#e2e8f0" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"/>
+  
+  <!-- Right Brain Hemisphere Outline -->
+  <path d="M 54 22 C 62 22, 66 25, 70 28 C 76 33, 78 40, 78 48 C 78 56, 75 64, 70 70 C 65 76, 60 78, 54 78" 
+        stroke="#e2e8f0" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"/>
+
+  <!-- Top Circuit Traces (Left & Right) -->
+  <path d="M 46 28 L 40 33 L 34 33" stroke="#60a5fa" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="34" cy="33" r="2.2" fill="#60a5fa" stroke="#0f172a" stroke-width="1.2"/>
+
+  <path d="M 54 28 L 60 33 L 66 33" stroke="#60a5fa" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="66" cy="33" r="2.2" fill="#60a5fa" stroke="#0f172a" stroke-width="1.2"/>
+
+  <!-- Upper-Mid Circuit Traces -->
+  <path d="M 46 39 L 41 39 L 34 43" stroke="#f1f5f9" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="34" cy="43" r="2.2" fill="#f1f5f9" stroke="#0f172a" stroke-width="1.2"/>
+
+  <path d="M 54 39 L 59 39 L 66 43" stroke="#f1f5f9" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="66" cy="43" r="2.2" fill="#f1f5f9" stroke="#0f172a" stroke-width="1.2"/>
+
+  <!-- Center Horizontal Bus Lines -->
+  <path d="M 30 50 L 46 50" stroke="#38bdf8" stroke-width="2.8" stroke-linecap="round"/>
+  <circle cx="30" cy="50" r="2.2" fill="#38bdf8" stroke="#0f172a" stroke-width="1.2"/>
+
+  <path d="M 54 50 L 70 50" stroke="#38bdf8" stroke-width="2.8" stroke-linecap="round"/>
+  <circle cx="70" cy="50" r="2.2" fill="#38bdf8" stroke="#0f172a" stroke-width="1.2"/>
+
+  <!-- Lower-Mid Circuit Traces -->
+  <path d="M 46 61 L 41 61 L 34 57" stroke="#38bdf8" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="34" cy="57" r="2.2" fill="#38bdf8" stroke="#0f172a" stroke-width="1.2"/>
+
+  <path d="M 54 61 L 59 61 L 66 57" stroke="#38bdf8" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="66" cy="57" r="2.2" fill="#38bdf8" stroke="#0f172a" stroke-width="1.2"/>
+
+  <!-- Bottom Circuit Traces (Left & Right) -->
+  <path d="M 46 72 L 40 67 L 34 67" stroke="#60a5fa" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="34" cy="67" r="2.2" fill="#60a5fa" stroke="#0f172a" stroke-width="1.2"/>
+
+  <path d="M 54 72 L 60 67 L 66 67" stroke="#60a5fa" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="66" cy="67" r="2.2" fill="#60a5fa" stroke="#0f172a" stroke-width="1.2"/>
+</svg>

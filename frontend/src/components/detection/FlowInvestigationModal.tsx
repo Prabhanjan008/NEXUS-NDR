@@ -20,6 +20,47 @@ export const FlowInvestigationModal: React.FC<FlowInvestigationModalProps> = ({
   onClose,
 }) => {
   const [showTechnicalDetails, setShowTechnicalDetails] = useState<boolean>(false);
+  const [intelData, setIntelData] = useState<any | null>(null);
+  const [intelLoading, setIntelLoading] = useState<boolean>(false);
+
+  useEffect(() => {
+    if (!detection) {
+      setIntelData(null);
+      return;
+    }
+    let active = true;
+    const fetchClassification = async () => {
+      try {
+        setIntelLoading(true);
+        const res = await fetch('/api/threat/classify', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            source_ip: detection.source_ip,
+            destination_ip: detection.destination_ip,
+            source_port: detection.source_port || 0,
+            destination_port: detection.destination_port || 0,
+            protocol: detection.protocol || 'TCP',
+            packet_count: Math.max(1, detection.packet_count || 1),
+            byte_count: Math.max(0, detection.byte_count || 0),
+            duration: Math.max(0.001, detection.duration || 0.001),
+            traffic_scope: detection.traffic_scope,
+          }),
+        });
+        if (res.ok && active) {
+          setIntelData(await res.json());
+        }
+      } catch (err) {
+        console.error('Flow classification fetch failed:', err);
+      } finally {
+        if (active) setIntelLoading(false);
+      }
+    };
+    fetchClassification();
+    return () => {
+      active = false;
+    };
+  }, [detection]);
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -229,6 +270,81 @@ export const FlowInvestigationModal: React.FC<FlowInvestigationModalProps> = ({
               )}
             </div>
           )}
+
+          {/* 5C. AI THREAT CLASSIFICATION & FEATURE EXPLAINABILITY (Phase 15) */}
+          <div className="border border-sky-900/50 bg-slate-950/70 p-3.5 rounded-sm space-y-2.5">
+            <div className="flex items-center justify-between">
+              <span className="text-[10px] text-sky-400 font-semibold tracking-wider uppercase">
+                AI THREAT CLASSIFICATION &amp; EXPLAINABILITY
+              </span>
+              {intelData?.mitre_id && intelData.mitre_id !== 'NONE' && (
+                <span className="px-2 py-0.5 rounded bg-sky-950/80 border border-sky-700 text-sky-300 text-[10px] font-bold">
+                  {intelData.mitre_id} · {intelData.mitre_tactic}
+                </span>
+              )}
+            </div>
+            {intelLoading ? (
+              <div className="text-[11px] text-zinc-500">Running hybrid classifier &amp; feature attribution...</div>
+            ) : intelData ? (
+              <div className="space-y-2.5">
+                <div className="grid grid-cols-3 gap-2">
+                  <div className="bg-zinc-900/60 p-2 rounded border border-zinc-800">
+                    <span className="text-[10px] text-zinc-500 block">Classification</span>
+                    <span className={`font-bold text-[11px] ${intelData.attack_type === 'BENIGN_NORMAL' ? 'text-emerald-400' : 'text-rose-300'}`}>
+                      {intelData.attack_label}
+                    </span>
+                  </div>
+                  <div className="bg-zinc-900/60 p-2 rounded border border-zinc-800">
+                    <span className="text-[10px] text-zinc-500 block">Confidence</span>
+                    <span className="font-bold text-xs text-sky-300">
+                      {(intelData.confidence * 100).toFixed(1)}%
+                    </span>
+                  </div>
+                  <div className="bg-zinc-900/60 p-2 rounded border border-zinc-800">
+                    <span className="text-[10px] text-zinc-500 block">Risk Score</span>
+                    <span className={`font-bold text-xs ${intelData.risk_score >= 75 ? 'text-rose-400' : intelData.risk_score >= 45 ? 'text-amber-300' : 'text-emerald-400'}`}>
+                      {intelData.risk_score} / 100
+                    </span>
+                  </div>
+                </div>
+                {intelData.narrative && (
+                  <p className="text-[11px] text-zinc-300 bg-zinc-900/50 p-2 rounded border border-zinc-800 leading-relaxed">
+                    {intelData.narrative}
+                  </p>
+                )}
+                {intelData.feature_attributions && intelData.feature_attributions.length > 0 && (
+                  <div className="space-y-1">
+                    {intelData.feature_attributions.slice(0, 4).map((attr: any) => (
+                      <div key={attr.feature} className="space-y-0.5">
+                        <div className="flex justify-between text-[10px]">
+                          <span className="text-zinc-300">{attr.label}</span>
+                          <span className="text-amber-300 font-bold">{attr.impact_pct}% ({attr.direction})</span>
+                        </div>
+                        <div className="w-full h-1 bg-zinc-900 rounded overflow-hidden">
+                          <div
+                            className={attr.direction === 'ELEVATED' ? 'h-full bg-rose-500' : 'h-full bg-sky-400'}
+                            style={{ width: `${Math.min(100, Math.max(5, attr.impact_pct))}%` }}
+                          />
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+                {intelData.ip_intel?.destination && (
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-[10px] text-zinc-400 border-t border-zinc-800/80 pt-2">
+                    <span>
+                      Dest Intel: <strong className="text-zinc-200">{intelData.ip_intel.destination.org_hint}</strong> ({intelData.ip_intel.destination.reputation})
+                    </span>
+                    <span>Service: {intelData.ip_intel.destination_service?.service}</span>
+                  </div>
+                )}
+              </div>
+            ) : (
+              <div className="text-[11px] text-zinc-500">
+                {detection.attack_label || (isAnomalous ? 'Anomalous Behavior' : 'Normal Baseline')}
+              </div>
+            )}
+          </div>
 
           {/* 6. SOURCE */}
           <div className="border border-[#27272A] bg-zinc-950/70 p-3.5 rounded-sm flex items-center justify-between">

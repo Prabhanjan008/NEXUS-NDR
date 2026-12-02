@@ -1,4 +1,4 @@
-from typing import Dict, Any, List
+from typing import Dict, Any, List, Optional
 from fastapi import APIRouter, Depends
 from sqlalchemy.orm import Session
 from sqlalchemy import func, desc
@@ -17,6 +17,7 @@ router = APIRouter(prefix="/dashboard", tags=["SOC Dashboard Telemetry"])
 def get_dashboard_stats(
     source_type: str = "LIVE",
     session_only: bool = False,
+    session_id: Optional[str] = None,
     db: Session = Depends(get_db)
 ):
     """
@@ -77,11 +78,11 @@ def get_dashboard_stats(
         ml_note = "Awaiting Phase 8: Isolation Forest Training"
 
     # Monitoring Session Telemetry
-    session_data = session_service.get_session_telemetry(db=db)
+    session_data = session_service.get_session_telemetry(session_id=session_id, db=db)
     active_session = session_service.get_active_session(db=db)
 
-    # Determine counts: if session_only requested or session is RUNNING, report session counts as primary
-    if session_only or (active_session and active_session.status == "RUNNING"):
+    # Determine counts: if session_only requested, report session counts as primary
+    if session_only:
         events_count = session_data["flow_count"]
         total_bytes = session_data["byte_count"]
         total_packets = session_data["packet_count"]

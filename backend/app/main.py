@@ -13,6 +13,54 @@ from app.api.router import api_router
 # Initialize database schemas
 Base.metadata.create_all(bind=engine)
 
+def _ensure_schema_migrations():
+    """Safely adds missing columns to existing SQLite tables without data loss."""
+    try:
+        with engine.connect() as conn:
+            # Check network_events
+            res = conn.execute(text("PRAGMA table_info(network_events)")).fetchall()
+            if res:
+                col_names = [r[1] for r in res]
+                if "duration" not in col_names:
+                    conn.execute(text("ALTER TABLE network_events ADD COLUMN duration FLOAT DEFAULT 0.0"))
+                if "source_type" not in col_names:
+                    conn.execute(text("ALTER TABLE network_events ADD COLUMN source_type VARCHAR(16) DEFAULT 'LIVE'"))
+                if "session_id" not in col_names:
+                    conn.execute(text("ALTER TABLE network_events ADD COLUMN session_id VARCHAR(36)"))
+                    conn.execute(text("CREATE INDEX IF NOT EXISTS ix_network_events_session_id ON network_events (session_id)"))
+                conn.commit()
+
+            # Check devices
+            res_devices = conn.execute(text("PRAGMA table_info(devices)")).fetchall()
+            if res_devices:
+                device_cols = [r[1] for r in res_devices]
+                if "source_type" not in device_cols:
+                    conn.execute(text("ALTER TABLE devices ADD COLUMN source_type VARCHAR(16) DEFAULT 'LIVE'"))
+                conn.commit()
+
+            # Check alerts
+            res_alerts = conn.execute(text("PRAGMA table_info(alerts)")).fetchall()
+            if res_alerts:
+                alert_cols = [r[1] for r in res_alerts]
+                if "session_id" not in alert_cols:
+                    conn.execute(text("ALTER TABLE alerts ADD COLUMN session_id VARCHAR(36)"))
+                    conn.execute(text("CREATE INDEX IF NOT EXISTS ix_alerts_session_id ON alerts (session_id)"))
+                if "attack_type" not in alert_cols:
+                    conn.execute(text("ALTER TABLE alerts ADD COLUMN attack_type VARCHAR(64)"))
+                if "mitre_id" not in alert_cols:
+                    conn.execute(text("ALTER TABLE alerts ADD COLUMN mitre_id VARCHAR(32)"))
+                if "mitre_tactic" not in alert_cols:
+                    conn.execute(text("ALTER TABLE alerts ADD COLUMN mitre_tactic VARCHAR(64)"))
+                if "confidence" not in alert_cols:
+                    conn.execute(text("ALTER TABLE alerts ADD COLUMN confidence FLOAT"))
+                if "risk_score" not in alert_cols:
+                    conn.execute(text("ALTER TABLE alerts ADD COLUMN risk_score FLOAT"))
+                conn.commit()
+    except Exception as exc:
+        print(f"[SCHEMA MIGRATION WARNING] {exc}")
+
+_ensure_schema_migrations()
+
 
 app = FastAPI(
     title=settings.APP_NAME,

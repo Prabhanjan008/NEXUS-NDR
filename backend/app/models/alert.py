@@ -24,6 +24,12 @@ class Alert(Base):
     acknowledged_at = Column(DateTime, nullable=True)
     resolved_at = Column(DateTime, nullable=True)
     session_id = Column(String(36), ForeignKey("monitoring_sessions.id", ondelete="SET NULL"), nullable=True, index=True)
+    # Phase 15: Hybrid Threat Classification & MITRE ATT&CK fields
+    attack_type = Column(String(64), nullable=True, index=True)
+    mitre_id = Column(String(32), nullable=True)
+    mitre_tactic = Column(String(64), nullable=True)
+    confidence = Column(Float, nullable=True)
+    risk_score = Column(Float, nullable=True)
 
     __table_args__ = (
         UniqueConstraint("event_id", "model_version", name="uq_alert_event_model"),

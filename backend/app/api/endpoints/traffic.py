@@ -68,6 +68,23 @@ def capture_live_traffic(db: Session = Depends(get_db)):
         )
 
 
+@router.post("/simulate-attacks", tags=["Traffic Analytics & Ingestion"])
+def simulate_attacks(db: Session = Depends(get_db)):
+    """
+    Runs the Red-Team Adversarial Threat Simulation and ingests realistic cyber attacks into the live session.
+    """
+    import subprocess
+    import sys
+    try:
+        script_path = os.path.abspath("backend/run_threat_simulation.py")
+        if not os.path.exists(script_path):
+            script_path = os.path.abspath("run_threat_simulation.py")
+        res = subprocess.run([sys.executable, script_path], capture_output=True, text=True, timeout=30)
+        return {"status": "SUCCESS", "message": "Adversarial threat campaign loaded into live session", "output": res.stdout[:500]}
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Simulation failed: {str(e)}")
+
+
 @router.get("/ingestion/status", response_model=Dict[str, Any])
 def get_ingestion_status():
     """

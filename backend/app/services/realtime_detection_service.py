@@ -231,28 +231,18 @@ class RealtimeDetectionService:
         threshold: float,
         decision: str,
     ):
-        """Outputs structured console and file logging matching Requirement 20."""
-        log_msg = (
-            f"\n" + "=" * 55 + "\n"
-            f"[REALTIME DETECTION] FLOW SCORED\n"
-            f"=" * 55 + "\n"
-            f"EVENT ID:            {event_id}\n"
-            f"SOURCE IP:           {source_ip}\n"
-            f"DESTINATION IP:      {destination_ip}\n"
-            f"PROTOCOL:            {protocol}\n"
-            f"ANOMALY SCORE:       {anomaly_score:.4f}\n"
-            f"THRESHOLD:           {threshold:.4f}\n"
-            f"DECISION:            {decision}\n"
-            f"MODEL VERSION:       {self.model_version}\n"
-            f"CALIBRATION VERSION: {self.calibration_version}\n"
-            f"=" * 55
-        )
-        print(log_msg)
-        logger.info(
-            f"[REALTIME DETECTION] ID={event_id} | {source_ip} -> {destination_ip} ({protocol}) | "
-            f"Score={anomaly_score:.4f} Thresh={threshold:.4f} => {decision} "
-            f"[{self.model_version} / {self.calibration_version}]"
-        )
+        """Compact structured logging without flooding stdout on high-throughput captures."""
+        if decision == "ANOMALOUS":
+            logger.info(
+                f"[REALTIME DETECTION] ID={event_id} | {source_ip} -> {destination_ip} ({protocol}) | "
+                f"Score={anomaly_score:.4f} Thresh={threshold:.4f} => {decision} "
+                f"[{self.model_version} / {self.calibration_version}]"
+            )
+        else:
+            logger.debug(
+                f"[REALTIME DETECTION] ID={event_id} | {source_ip} -> {destination_ip} ({protocol}) | "
+                f"Score={anomaly_score:.4f} => NORMAL"
+            )
 
     def score_single_event(
         self,
@@ -336,12 +326,13 @@ class RealtimeDetectionService:
             model_pred = int(self.model.predict(X_scaled)[0])  # +1 inlier, -1 outlier
             anomaly_score = float(round(-raw_score, 4))
 
-            # 6. Calibrated Decision (Requirement 9)
+            # 6. Calibrated Decision (Requirement 9) + Phase 15 Hybrid Threat Classification
             decision = "ANOMALOUS" if anomaly_score >= self.threshold_value else "NORMAL"
             score_timestamp = datetime.utcnow()
 
-            # 7. Build contextual explanation
-            explanation = {
+            from app.services.threat_classifier_service import threat_classifier_service
+
+            flow_info = {
                 "source_ip": event.source_ip,
                 "destination_ip": event.destination_ip,
                 "source_port": event.source_port,
@@ -353,9 +344,25 @@ class RealtimeDetectionService:
                 "duration": event.duration,
                 "packets_per_sec": event.packets_per_sec,
                 "bytes_per_sec": event.bytes_per_sec,
+            }
+            threat_cls = threat_classifier_service.classify_flow(
+                flow=flow_info,
+                anomaly_score=anomaly_score,
+                threshold=self.threshold_value,
+            )
+
+            # 7. Build contextual explanation
+            explanation = {
+                **flow_info,
                 "anomaly_score": anomaly_score,
                 "threshold_used": self.threshold_value,
                 "decision": decision,
+                "attack_type": threat_cls["attack_type"],
+                "attack_label": threat_cls["attack_label"],
+                "mitre_id": threat_cls["mitre_id"],
+                "mitre_tactic": threat_cls["mitre_tactic"],
+                "confidence": threat_cls["confidence"],
+                "risk_score": threat_cls["risk_score"],
             }
 
             # 8. Persist result (Requirement 11)
@@ -396,18 +403,31 @@ class RealtimeDetectionService:
                             "anomaly_score": anomaly_score,
                             "threshold": self.threshold_value,
                             "calibration_version": self.calibration_version,
+                            "attack_type": threat_cls["attack_type"],
+                            "mitre_id": threat_cls["mitre_id"],
+                            "feature_attributions": threat_cls["feature_attributions"],
                         },
                     )
                     db.add(anomaly_rec)
 
-                # Phase 11: Real Alert Management - Create persistent Alert for LIVE anomalous event
+                # Phase 11 + 15: Real Alert Management with Threat Classification + Trusted IP suppression
                 if getattr(event, "source_type", None) == "LIVE":
+                    from app.models.response_policy import IPPolicy
+                    is_trusted = (
+                        db.query(IPPolicy)
+                        .filter(
+                            IPPolicy.action == "TRUSTED",
+                            IPPolicy.ip_address.in_([event.source_ip, event.destination_ip]),
+                        )
+                        .first()
+                        is not None
+                    )
                     existing_alert = (
                         db.query(Alert)
                         .filter(Alert.event_id == event_id, Alert.model_version == self.model_version)
                         .first()
                     )
-                    if not existing_alert:
+                    if not existing_alert and not is_trusted:
                         sev = calculate_severity(anomaly_score, self.threshold_value)
                         alert_rec = Alert(
                             id=str(uuid.uuid4()),
@@ -420,6 +440,11 @@ class RealtimeDetectionService:
                             model_version=self.model_version,
                             calibration_version=self.calibration_version,
                             created_at=score_timestamp,
+                            attack_type=threat_cls["attack_type"],
+                            mitre_id=threat_cls["mitre_id"],
+                            mitre_tactic=threat_cls["mitre_tactic"],
+                            confidence=threat_cls["confidence"],
+                            risk_score=float(threat_cls["risk_score"]),
                         )
                         db.add(alert_rec)
 
@@ -553,7 +578,13 @@ class RealtimeDetectionService:
             anomalies_to_insert = []
             alerts_to_insert = []
 
-            # Duplicate protection for alerts
+            # Duplicate protection + Trusted IP suppression for batch alerts
+            from app.models.response_policy import IPPolicy
+            from app.services.threat_classifier_service import threat_classifier_service
+
+            trusted_ips = {
+                row[0] for row in db.query(IPPolicy.ip_address).filter(IPPolicy.action == "TRUSTED").all()
+            }
             existing_alert_event_ids = set(
                 row[0] for row in db.query(Alert.event_id)
                 .filter(
@@ -572,6 +603,26 @@ class RealtimeDetectionService:
                 ev = events_map.get(eid)
                 clean_rec = valid_records[idx]
 
+                threat_cls = None
+                if decision == "ANOMALOUS" and ev:
+                    threat_cls = threat_classifier_service.classify_flow(
+                        flow={
+                            "source_ip": ev.source_ip,
+                            "destination_ip": ev.destination_ip,
+                            "source_port": ev.source_port,
+                            "destination_port": ev.destination_port,
+                            "protocol": ev.protocol,
+                            "traffic_scope": ev.traffic_scope,
+                            "packet_count": ev.packet_count,
+                            "byte_count": ev.byte_count,
+                            "duration": ev.duration,
+                            "packets_per_sec": ev.packets_per_sec,
+                            "bytes_per_sec": ev.bytes_per_sec,
+                        },
+                        anomaly_score=score,
+                        threshold=self.threshold_value,
+                    )
+
                 explanation = {
                     "source_ip": ev.source_ip if ev else None,
                     "destination_ip": ev.destination_ip if ev else None,
@@ -587,6 +638,12 @@ class RealtimeDetectionService:
                     "anomaly_score": score,
                     "threshold_used": self.threshold_value,
                     "decision": decision,
+                    "attack_type": threat_cls["attack_type"] if threat_cls else "BENIGN_NORMAL",
+                    "attack_label": threat_cls["attack_label"] if threat_cls else "Normal Baseline Traffic",
+                    "mitre_id": threat_cls["mitre_id"] if threat_cls else "NONE",
+                    "mitre_tactic": threat_cls["mitre_tactic"] if threat_cls else "Baseline",
+                    "confidence": threat_cls["confidence"] if threat_cls else None,
+                    "risk_score": threat_cls["risk_score"] if threat_cls else None,
                 }
 
                 calib_rec = CalibrationResult(
@@ -623,8 +680,9 @@ class RealtimeDetectionService:
                     )
                     anomalies_to_insert.append(anomaly_rec)
 
-                    # Phase 11: Real Alert Management - batch alert persistence
-                    if ev.source_type == "LIVE" and eid not in existing_alert_event_ids:
+                    # Phase 11 + 15: Real Alert Management with Trusted IP suppression & Classification
+                    is_trusted_pair = (ev.source_ip in trusted_ips) or (ev.destination_ip in trusted_ips)
+                    if ev.source_type == "LIVE" and eid not in existing_alert_event_ids and not is_trusted_pair:
                         sev = calculate_severity(score, self.threshold_value)
                         alert_rec = Alert(
                             id=str(uuid.uuid4()),
@@ -637,6 +695,11 @@ class RealtimeDetectionService:
                             model_version=self.model_version,
                             calibration_version=self.calibration_version,
                             created_at=score_timestamp,
+                            attack_type=threat_cls["attack_type"] if threat_cls else None,
+                            mitre_id=threat_cls["mitre_id"] if threat_cls else None,
+                            mitre_tactic=threat_cls["mitre_tactic"] if threat_cls else None,
+                            confidence=threat_cls["confidence"] if threat_cls else None,
+                            risk_score=float(threat_cls["risk_score"]) if threat_cls else None,
                         )
                         alerts_to_insert.append(alert_rec)
                         existing_alert_event_ids.add(eid)
@@ -859,22 +922,67 @@ class RealtimeDetectionService:
                 .all()
             )
 
+            from app.services.threat_classifier_service import threat_classifier_service
+            from app.services.threat_intel_service import threat_intel_service
+
             items = []
             for calib, event in rows:
+                expl = calib.explanation if isinstance(calib.explanation, dict) else {}
+                atk_type = expl.get("attack_type")
+                atk_label = expl.get("attack_label")
+                mitre_id = expl.get("mitre_id")
+                mitre_tactic = expl.get("mitre_tactic")
+                confidence = expl.get("confidence")
+                risk_score = expl.get("risk_score")
+
+                if not atk_type and calib.calibrated_status == "ANOMALOUS":
+                    cls = threat_classifier_service.classify_flow(
+                        flow={
+                            "source_ip": event.source_ip,
+                            "destination_ip": event.destination_ip,
+                            "source_port": event.source_port,
+                            "destination_port": event.destination_port,
+                            "protocol": event.protocol,
+                            "traffic_scope": event.traffic_scope,
+                            "packet_count": event.packet_count,
+                            "byte_count": event.byte_count,
+                            "duration": event.duration,
+                            "packets_per_sec": event.packets_per_sec,
+                            "bytes_per_sec": event.bytes_per_sec,
+                        },
+                        anomaly_score=calib.anomaly_score,
+                        threshold=calib.threshold_used,
+                    )
+                    atk_type = cls["attack_type"]
+                    atk_label = cls["attack_label"]
+                    mitre_id = cls["mitre_id"]
+                    mitre_tactic = cls["mitre_tactic"]
+                    confidence = cls["confidence"]
+                    risk_score = cls["risk_score"]
+
+                src_intel = threat_intel_service.enrich_ip(event.source_ip)
+                dst_intel = threat_intel_service.enrich_ip(event.destination_ip)
+                port_intel = threat_intel_service.get_port_intel(event.destination_port, event.protocol)
+
                 items.append({
                     "id": calib.id,
                     "event_id": calib.event_id,
                     "session_id": event.session_id,
                     "timestamp": calib.created_at.isoformat() if calib.created_at else None,
                     "source_ip": event.source_ip,
+                    "source_name": src_intel["org_hint"],
                     "destination_ip": event.destination_ip,
+                    "destination_name": dst_intel["org_hint"],
                     "source_port": event.source_port,
                     "destination_port": event.destination_port,
+                    "service_name": port_intel["service"],
                     "protocol": event.protocol,
                     "traffic_scope": event.traffic_scope,
                     "packet_count": event.packet_count,
                     "byte_count": event.byte_count,
                     "duration": event.duration,
+                    "packets_per_sec": event.packets_per_sec,
+                    "bytes_per_sec": event.bytes_per_sec,
                     "anomaly_score": calib.anomaly_score,
                     "threshold": calib.threshold_used,
                     "decision": calib.calibrated_status,
@@ -882,6 +990,12 @@ class RealtimeDetectionService:
                     "model_version": calib.model_version,
                     "calibration_version": calib.calibration_version,
                     "source_type": "LIVE",
+                    "attack_type": atk_type or "BENIGN_NORMAL",
+                    "attack_label": atk_label or ("Normal Baseline Traffic" if calib.calibrated_status == "NORMAL" else "Behavioral Anomaly"),
+                    "mitre_id": mitre_id or "NONE",
+                    "mitre_tactic": mitre_tactic or "Baseline",
+                    "confidence": confidence,
+                    "risk_score": risk_score,
                 })
 
             return {

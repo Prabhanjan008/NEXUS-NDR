@@ -236,23 +236,43 @@ class MonitoringSessionService:
             if not current_session:
                 current_session = self.get_latest_session(db=db)
 
-            # Historical database totals
-            hist_query = db.query(NetworkEvent).filter(NetworkEvent.source_type == "LIVE")
-            hist_flows = hist_query.count()
-            hist_packets = hist_query.with_entities(func.sum(NetworkEvent.packet_count)).scalar() or 0
-            hist_bytes = hist_query.with_entities(func.sum(NetworkEvent.byte_count)).scalar() or 0
-            hist_alerts = db.query(Alert).count()
+            # Historical database totals (single fast aggregate query)
+            hist_row = (
+                db.query(
+                    func.count(NetworkEvent.id),
+                    func.coalesce(func.sum(NetworkEvent.packet_count), 0),
+                    func.coalesce(func.sum(NetworkEvent.byte_count), 0),
+                )
+                .filter(NetworkEvent.source_type == "LIVE")
+                .first()
+            )
+            hist_flows = int(hist_row[0] or 0) if hist_row else 0
+            hist_packets = int(hist_row[1] or 0) if hist_row else 0
+            hist_bytes = int(hist_row[2] or 0) if hist_row else 0
+            hist_alerts = db.query(func.count(Alert.id)).scalar() or 0
 
             if current_session:
-                # Query actual events belonging to this session
-                session_events = db.query(NetworkEvent).filter(NetworkEvent.session_id == current_session.id).all()
-                flow_count = len(session_events) if session_events else current_session.flow_count
-                packet_count = sum(e.packet_count for e in session_events) if session_events else current_session.packet_count
-                byte_count = sum(e.byte_count for e in session_events) if session_events else current_session.byte_count
+                # Single fast SQL aggregate query instead of loading all ORM rows into Python
+                sess_row = (
+                    db.query(
+                        func.count(NetworkEvent.id),
+                        func.coalesce(func.sum(NetworkEvent.packet_count), 0),
+                        func.coalesce(func.sum(NetworkEvent.byte_count), 0),
+                    )
+                    .filter(NetworkEvent.session_id == current_session.id)
+                    .first()
+                )
+                db_flows = int(sess_row[0] or 0) if sess_row else 0
+                db_pkts = int(sess_row[1] or 0) if sess_row else 0
+                db_bytes = int(sess_row[2] or 0) if sess_row else 0
+
+                flow_count = db_flows if db_flows > 0 else (current_session.flow_count or 0)
+                packet_count = db_pkts if db_flows > 0 else (current_session.packet_count or 0)
+                byte_count = db_bytes if db_flows > 0 else (current_session.byte_count or 0)
 
                 # Anomalies & normal count
-                session_alerts = db.query(Alert).filter(Alert.session_id == current_session.id).count()
-                anomalous_count = max(session_alerts, current_session.anomalous_count)
+                session_alerts = db.query(func.count(Alert.id)).filter(Alert.session_id == current_session.id).scalar() or 0
+                anomalous_count = max(int(session_alerts), current_session.anomalous_count or 0)
                 normal_count = max(0, flow_count - anomalous_count)
 
                 now = datetime.utcnow()
