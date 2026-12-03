@@ -4,6 +4,25 @@ An AI-powered local **Network Detection & Response (NDR)** dashboard for Windows
 
 ---
 
+## Screenshots
+
+### Welcome Screen
+![NEXUS-NDR Welcome Screen](docs/screenshots/welcome.png)
+
+### Overview Dashboard (Live AI Guard Gauge, Connections Graph, Apps & Wi-Fi)
+![NEXUS-NDR Overview Dashboard](docs/screenshots/overview.png)
+
+### Live Apps & Deep Packet Scan
+![NEXUS-NDR Live Apps & Scan](docs/screenshots/live_apps.png)
+
+### Home Wi-Fi Device & Intruder Scanner
+![NEXUS-NDR Wi-Fi Devices](docs/screenshots/wifi_devices.png)
+
+### Real-Time Security Alerts & 1-Click Blocking
+![NEXUS-NDR Alerts](docs/screenshots/alerts.png)
+
+---
+
 ## Key Features
 
 1. **Overview Dashboard (100% Live Data)**

@@ -19,7 +19,20 @@ interface DashboardStats {
 }
 
 export default function App() {
-  const [stage, setStage] = useState<'welcome' | 'profile' | 'dashboard'>('welcome');
+  const initialView = (() => {
+    try {
+      return new URLSearchParams(window.location.search).get('view');
+    } catch {
+      return null;
+    }
+  })();
+  const [stage, setStage] = useState<'welcome' | 'profile' | 'dashboard'>(() =>
+    initialView && ['dashboard', 'traffic', 'wifi', 'alerts', 'about'].includes(initialView)
+      ? 'dashboard'
+      : initialView === 'profile'
+      ? 'profile'
+      : 'welcome'
+  );
   const [selectedProfile, setSelectedProfile] = useState<UserProfile>(() => {
     try {
       const savedId = window.localStorage.getItem('nexus_profile_id');
@@ -37,7 +50,11 @@ export default function App() {
       return '';
     }
   });
-  const [activeTab, setActiveTab] = useState<'dashboard' | 'traffic' | 'wifi' | 'alerts' | 'about'>('dashboard');
+  const [activeTab, setActiveTab] = useState<'dashboard' | 'traffic' | 'wifi' | 'alerts' | 'about'>(() =>
+    initialView && ['dashboard', 'traffic', 'wifi', 'alerts', 'about'].includes(initialView)
+      ? (initialView as 'dashboard' | 'traffic' | 'wifi' | 'alerts' | 'about')
+      : 'dashboard'
+  );
 
   const [stats, setStats] = useState<DashboardStats | null>(null);
   const [detectionStatus, setDetectionStatus] = useState<any>(null);
@@ -57,6 +74,7 @@ export default function App() {
   const inFlightRef = useRef(false);
   const seenIncidentKeysRef = useRef<Set<string>>(new Set());
   const initializedIncidentsRef = useRef(false);
+  const lastPopupClosedAtRef = useRef<number>(0);
 
   const fetchData = useCallback(async () => {
     if (inFlightRef.current) return;
@@ -104,9 +122,18 @@ export default function App() {
               list.forEach((inc) => seenIncidentKeysRef.current.add(inc.incident_key));
               initializedIncidentsRef.current = true;
             } else {
-              const newest = list.find((inc) => !seenIncidentKeysRef.current.has(inc.incident_key));
+              const cooldownDone = Date.now() - lastPopupClosedAtRef.current > 60000;
+              const newest = list.find(
+                (inc) =>
+                  !seenIncidentKeysRef.current.has(inc.incident_key) &&
+                  (inc.severity === 'CRITICAL' ||
+                    inc.severity === 'HIGH' ||
+                    inc.source_ip.startsWith('192.168.') ||
+                    inc.source_ip.startsWith('10.') ||
+                    inc.source_ip.startsWith('172.'))
+              );
               list.forEach((inc) => seenIncidentKeysRef.current.add(inc.incident_key));
-              if (newest) {
+              if (newest && cooldownDone) {
                 setPopupIncident((curr) => curr ?? newest);
               }
             }
@@ -140,7 +167,7 @@ export default function App() {
   }, [fetchData]);
 
   useEffect(() => {
-    const interval = window.setInterval(fetchData, monitorStatus === 'RUNNING' ? 3000 : 10000);
+    const interval = window.setInterval(fetchData, monitorStatus === 'RUNNING' ? 5000 : 15000);
     return () => window.clearInterval(interval);
   }, [fetchData, monitorStatus]);
 
@@ -301,6 +328,7 @@ export default function App() {
           incident={popupIncident}
           onClose={() => {
             seenIncidentKeysRef.current.add(popupIncident.incident_key);
+            lastPopupClosedAtRef.current = Date.now();
             setPopupIncident(null);
           }}
           onActionDone={fetchData}

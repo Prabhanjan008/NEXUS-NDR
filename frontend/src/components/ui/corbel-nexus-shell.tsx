@@ -113,7 +113,7 @@ const STYLE = `
   --cb-up:#22735c;--cb-up-soft:#d5eee4;--cb-down:#b1412a;--cb-down-soft:#f8e1da;
   color-scheme:light;color:var(--cb-text);background:var(--cb-bg);
   font-family:'Urbanist','Avenir Next','Segoe UI Variable Display','Segoe UI',ui-sans-serif,system-ui,sans-serif;
-  font-size:14px;font-weight:500;line-height:1.45;font-variant-numeric:tabular-nums;-webkit-font-smoothing:antialiased;
+  font-size:15px;font-weight:500;line-height:1.5;font-variant-numeric:tabular-nums;-webkit-font-smoothing:antialiased;
 }
 .cb[data-theme="dark"]{
   --cb-bg:#0c1216;--cb-mesh-a:rgba(70,140,200,.32);--cb-mesh-b:rgba(46,160,128,.24);--cb-mesh-c:rgba(230,120,95,.15);
@@ -180,19 +180,14 @@ const STYLE = `
   --cb-primary:#f3f7f8;--cb-primary-ink:#f3f7f8;color:var(--cb-text);
 }
 .cb-ocean{background:var(--cb-ocean);border-radius:22px}
-.cb-mesh i{position:absolute;border-radius:50%;filter:blur(60px);opacity:.95}
-.cb-mesh i:nth-child(1){width:62vmax;height:62vmax;left:-18vmax;top:-24vmax;background:radial-gradient(closest-side,var(--cb-mesh-a),transparent);animation:cb-drift-a 26s ease-in-out infinite alternate}
-.cb-mesh i:nth-child(2){width:70vmax;height:70vmax;right:-24vmax;bottom:-30vmax;background:radial-gradient(closest-side,var(--cb-mesh-b),transparent);animation:cb-drift-b 32s ease-in-out infinite alternate}
-.cb-mesh i:nth-child(3){width:46vmax;height:46vmax;right:8vmax;top:-16vmax;background:radial-gradient(closest-side,var(--cb-mesh-c),transparent);animation:cb-drift-c 22s ease-in-out infinite alternate}
-@keyframes cb-drift-a{to{transform:translate3d(8vmax,6vmax,0) scale(1.08)}}
-@keyframes cb-drift-b{to{transform:translate3d(-7vmax,-5vmax,0) scale(1.1)}}
-@keyframes cb-drift-c{to{transform:translate3d(-6vmax,7vmax,0) scale(.92)}}
+.cb-mesh{background:radial-gradient(55vmax circle at 12% 10%,var(--cb-mesh-a),transparent 60%),radial-gradient(60vmax circle at 88% 88%,var(--cb-mesh-b),transparent 60%),radial-gradient(40vmax circle at 82% 14%,var(--cb-mesh-c),transparent 60%)}
+.cb-mesh i{display:none}
 .cb-ping::after{content:'';position:absolute;inset:-4px;border-radius:50%;border:1.5px solid currentColor;opacity:0;animation:cb-ping 2.2s cubic-bezier(.2,.6,.3,1) infinite}
 @keyframes cb-ping{0%{transform:scale(.4);opacity:.9}80%,100%{transform:scale(1.5);opacity:0}}
-.cb-dock-btn{position:relative;display:grid;place-items:center;width:44px;height:44px;border-radius:50%;opacity:.76;transition:opacity .2s,background-color .2s;cursor:pointer}
-.cb-dock-btn:hover,.cb-dock-btn[aria-current="page"]{opacity:1;background:rgba(255,255,255,.14)}
-.cb-dock-btn[aria-current="page"]::after{content:'';position:absolute;right:3px;top:50%;width:5px;height:5px;margin-top:-2.5px;border-radius:50%;background:var(--cb-mint)}
-.cb-tipr{position:absolute;left:calc(100% + 14px);top:50%;translate:0 -50%;padding:6px 10px;border-radius:10px;background:var(--cb-float);color:var(--cb-text);box-shadow:var(--cb-shadow-pop);font-size:12px;font-weight:600;white-space:nowrap;pointer-events:none;opacity:0;transition:opacity .18s}
+.cb-dock-btn{position:relative;display:grid;place-items:center;width:54px;height:54px;border-radius:50%;opacity:.82;transition:opacity .2s,background-color .2s;cursor:pointer}
+.cb-dock-btn:hover,.cb-dock-btn[aria-current="page"]{opacity:1;background:rgba(255,255,255,.16)}
+.cb-dock-btn[aria-current="page"]::after{content:'';position:absolute;right:4px;top:50%;width:6px;height:6px;margin-top:-3px;border-radius:50%;background:var(--cb-mint)}
+.cb-tipr{position:absolute;left:calc(100% + 14px);top:50%;translate:0 -50%;padding:8px 13px;border-radius:12px;background:var(--cb-float);color:var(--cb-text);box-shadow:var(--cb-shadow-pop);font-size:14px;font-weight:600;white-space:nowrap;pointer-events:none;opacity:0;transition:opacity .18s}
 .cb-dock-btn:hover .cb-tipr{opacity:1}
 @media (max-width:1023.98px){
   .cb-dock-btn[aria-current="page"]::after{right:auto;left:50%;top:auto;bottom:3px;margin:0 0 0 -2.5px}
@@ -251,10 +246,10 @@ function RiseTitle({ text }: { text: string }) {
   return (
     <motion.h1
       key={text}
-      initial={{ opacity: 0, y: 14 }}
+      initial={{ opacity: 0, y: 10 }}
       animate={{ opacity: 1, y: 0 }}
-      transition={{ duration: 0.55, ease: EXPO }}
-      className="whitespace-nowrap text-[28px] font-semibold leading-[1.05] tracking-[-0.025em] lg:text-[34px]"
+      transition={{ duration: 0.45, ease: EXPO }}
+      className="whitespace-nowrap text-[28px] font-bold leading-tight tracking-[-0.025em] lg:text-[32px]"
     >
       {text}
     </motion.h1>
@@ -526,73 +521,73 @@ function CorbelOverview({
   const devices = (liveWifi?.devices ?? []).slice(0, 6);
 
   return (
-    <div className="grid grid-cols-12 gap-4">
-      {/* 4 Corbel Solid KPI Tiles */}
-      <section aria-label="Live summary" className="col-span-12 grid grid-cols-2 gap-4 xl:grid-cols-4">
+    <div className="grid grid-cols-12 gap-5">
+      {/* 4 Corbel Solid KPI Tiles — Standardized Padding, Alignment & Scale */}
+      <section aria-label="Live summary" className="col-span-12 grid grid-cols-1 gap-5 sm:grid-cols-2 xl:grid-cols-4">
         <motion.article
           onClick={() => onSelectNav("traffic")}
-          className="cb-tile cb-sky cursor-pointer grid gap-2 px-5 py-4"
-          initial={{ opacity: 0, y: 14 }}
+          className="cb-tile cb-sky cursor-pointer flex min-h-[144px] flex-col justify-between p-6"
+          initial={{ opacity: 0, y: 12 }}
           animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.5, ease: EXPO }}
-          whileHover={{ y: -3 }}
+          transition={{ duration: 0.45, ease: EXPO }}
+          whileHover={{ y: -2 }}
         >
-          <span className="cb-muted text-xs font-semibold">Apps online</span>
-          <p className="text-[28px] font-semibold leading-none tracking-[-0.025em]">
+          <span className="cb-muted text-sm font-semibold">Apps online</span>
+          <p className="my-2 text-4xl font-bold leading-none tracking-[-0.03em] tabular-nums">
             <Count value={liveApps?.total_apps ?? 0} />
           </p>
-          <span className="cb-faint border-t border-dashed border-[var(--cb-line-2)] pt-2 text-xs font-semibold">
+          <span className="cb-faint border-t border-dashed border-[var(--cb-line-2)] pt-2.5 text-xs font-semibold">
             See live apps →
           </span>
         </motion.article>
 
         <motion.article
           onClick={() => onSelectNav("traffic")}
-          className="cb-tile cb-mint cursor-pointer grid gap-2 px-5 py-4"
-          initial={{ opacity: 0, y: 14 }}
+          className="cb-tile cb-mint cursor-pointer flex min-h-[144px] flex-col justify-between p-6"
+          initial={{ opacity: 0, y: 12 }}
           animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.5, ease: EXPO, delay: 0.06 }}
-          whileHover={{ y: -3 }}
+          transition={{ duration: 0.45, ease: EXPO, delay: 0.05 }}
+          whileHover={{ y: -2 }}
         >
-          <span className="cb-muted text-xs font-semibold">Open connections</span>
-          <p className="text-[28px] font-semibold leading-none tracking-[-0.025em]">
+          <span className="cb-muted text-sm font-semibold">Open connections</span>
+          <p className="my-2 text-4xl font-bold leading-none tracking-[-0.03em] tabular-nums">
             <Count value={liveApps?.total_connections ?? 0} />
           </p>
-          <span className="cb-faint border-t border-dashed border-[var(--cb-line-2)] pt-2 text-xs font-semibold">
-            {isRunning ? `${(sessionInfo?.packet_count ?? 0).toLocaleString()} packets` : "Live TCP sockets"}
+          <span className="cb-faint border-t border-dashed border-[var(--cb-line-2)] pt-2.5 text-xs font-semibold">
+            {isRunning ? `${(sessionInfo?.packet_count ?? 0).toLocaleString()} packets captured` : "Live TCP sockets"}
           </span>
         </motion.article>
 
         <motion.article
           onClick={() => onSelectNav("wifi")}
-          className="cb-tile cb-lemon cursor-pointer grid gap-2 px-5 py-4"
-          initial={{ opacity: 0, y: 14 }}
+          className="cb-tile cb-lemon cursor-pointer flex min-h-[144px] flex-col justify-between p-6"
+          initial={{ opacity: 0, y: 12 }}
           animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.5, ease: EXPO, delay: 0.12 }}
-          whileHover={{ y: -3 }}
+          transition={{ duration: 0.45, ease: EXPO, delay: 0.1 }}
+          whileHover={{ y: -2 }}
         >
-          <span className="cb-muted text-xs font-semibold">Wi-Fi devices</span>
-          <p className="text-[28px] font-semibold leading-none tracking-[-0.025em]">
+          <span className="cb-muted text-sm font-semibold">Wi-Fi devices</span>
+          <p className="my-2 text-4xl font-bold leading-none tracking-[-0.03em] tabular-nums">
             <Count value={liveWifi?.total_devices ?? 0} />
           </p>
-          <span className="cb-faint border-t border-dashed border-[var(--cb-line-2)] pt-2 text-xs font-semibold truncate">
+          <span className="cb-faint border-t border-dashed border-[var(--cb-line-2)] pt-2.5 text-xs font-semibold truncate">
             {liveWifi?.local_ip ? `Your IP: ${liveWifi.local_ip}` : `${liveWifi?.unknown_count ?? 0} unknown · Scan Wi-Fi →`}
           </span>
         </motion.article>
 
         <motion.article
           onClick={() => onSelectNav("alerts")}
-          className="cb-tile cb-coral cursor-pointer grid gap-2 px-5 py-4"
-          initial={{ opacity: 0, y: 14 }}
+          className="cb-tile cb-coral cursor-pointer flex min-h-[144px] flex-col justify-between p-6"
+          initial={{ opacity: 0, y: 12 }}
           animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.5, ease: EXPO, delay: 0.18 }}
-          whileHover={{ y: -3 }}
+          transition={{ duration: 0.45, ease: EXPO, delay: 0.15 }}
+          whileHover={{ y: -2 }}
         >
-          <span className="cb-muted text-xs font-semibold">Open alerts</span>
-          <p className="text-[28px] font-semibold leading-none tracking-[-0.025em]">
+          <span className="cb-muted text-sm font-semibold">Open alerts</span>
+          <p className="my-2 text-4xl font-bold leading-none tracking-[-0.03em] tabular-nums">
             <Count value={alertsCount} />
           </p>
-          <span className="cb-faint border-t border-dashed border-[var(--cb-line-2)] pt-2 text-xs font-semibold">
+          <span className="cb-faint border-t border-dashed border-[var(--cb-line-2)] pt-2.5 text-xs font-semibold">
             Review &amp; block →
           </span>
         </motion.article>
@@ -600,19 +595,21 @@ function CorbelOverview({
 
       {/* Row 2 Left: Corbel Ocean AI Safety Gauge */}
       <motion.section
-        className="cb-ocean col-span-12 flex flex-col justify-between p-5 lg:col-span-4"
-        initial={{ opacity: 0, y: 18 }}
+        className="cb-ocean col-span-12 flex flex-col justify-between p-6 lg:col-span-4"
+        initial={{ opacity: 0, y: 16 }}
         animate={{ opacity: 1, y: 0 }}
-        transition={{ duration: 0.65, ease: EXPO, delay: 0.1 }}
+        transition={{ duration: 0.55, ease: EXPO, delay: 0.08 }}
       >
-        <div className="flex items-center justify-between">
-          <h2 className="text-[15px] font-semibold">AI Guard Status</h2>
-          <span className="text-xs font-semibold opacity-80">{isRunning ? "● Watching live" : "● Ready"}</span>
+        <div className="flex items-center justify-between gap-2">
+          <h2 className="text-base font-semibold tracking-tight">AI Guard Status</h2>
+          <span className="text-xs font-semibold opacity-85">{isRunning ? "● Watching live" : "● Ready"}</span>
         </div>
 
-        <SecurityGauge score={safetyScore} />
+        <div className="my-4">
+          <SecurityGauge score={safetyScore} />
+        </div>
 
-        <div className="mt-4 space-y-1">
+        <div className="space-y-1.5 border-t border-white/15 pt-4">
           <div className="text-sm font-semibold">
             {alertsCount > 0
               ? `Action needed — ${alertsCount} open alert${alertsCount === 1 ? "" : "s"}`
@@ -620,7 +617,7 @@ function CorbelOverview({
               ? `All clear — ${normalCount}/${verdicts.length} recent flows normal`
               : "Your network looks safe"}
           </div>
-          <p className="cb-muted text-xs">
+          <p className="cb-muted text-xs leading-relaxed">
             {alertsCount > 0
               ? `${suspiciousCount} suspicious flow${suspiciousCount === 1 ? "" : "s"} flagged in recent scan.`
               : isRunning
@@ -630,7 +627,7 @@ function CorbelOverview({
           <button
             type="button"
             onClick={() => onSelectNav("alerts")}
-            className="mt-2 inline-flex items-center gap-1.5 text-xs font-semibold underline decoration-white/40 underline-offset-4 hover:decoration-white cursor-pointer"
+            className="pt-1 inline-flex items-center gap-1.5 text-xs font-semibold underline decoration-white/40 underline-offset-4 hover:decoration-white cursor-pointer"
           >
             Open Alerts <ArrowRight size={14} />
           </button>
@@ -639,19 +636,19 @@ function CorbelOverview({
 
       {/* Row 2 Right: Live Connections Graph */}
       <motion.section
-        className="cb-pane col-span-12 flex flex-col p-5 lg:col-span-8"
-        initial={{ opacity: 0, y: 18 }}
+        className="cb-pane col-span-12 flex flex-col justify-between p-6 lg:col-span-8"
+        initial={{ opacity: 0, y: 16 }}
         animate={{ opacity: 1, y: 0 }}
-        transition={{ duration: 0.65, ease: EXPO, delay: 0.16 }}
+        transition={{ duration: 0.55, ease: EXPO, delay: 0.14 }}
       >
-        <div className="mb-3 flex items-center justify-between">
-          <h2 className="text-[15px] font-semibold">Live connections graph</h2>
-          <span className="cb-faint text-xs">
+        <div className="mb-4 flex items-center justify-between gap-3">
+          <h2 className="text-base font-semibold tracking-tight">Live connections graph</h2>
+          <span className="cb-faint text-xs font-mono">
             {activePt ? `${activePt.v} open · ` : ""}Last {history.length} readings (5s)
           </span>
         </div>
         <div
-          className="relative h-48 w-full flex-1 cursor-crosshair"
+          className="relative h-56 w-full flex-1 cursor-crosshair"
           onMouseMove={(e) => {
             if (coords.length < 2) return;
             const rect = e.currentTarget.getBoundingClientRect();
@@ -732,17 +729,17 @@ function CorbelOverview({
             All →
           </button>
         </div>
-        <div className="space-y-2 text-xs">
+        <div className="space-y-2.5 text-sm">
           {topApps.map((a: any) => {
             const ipList = (a.ips && a.ips.length > 0 ? a.ips : a.sample_ip ? [a.sample_ip] : []).slice(0, 2);
             return (
-              <div key={a.app_name} className="cb-well flex items-center justify-between gap-2 rounded-xl px-3 py-2">
+              <div key={a.app_name} className="cb-well flex items-center justify-between gap-3 rounded-xl px-3.5 py-2.5">
                 <div className="min-w-0">
                   <div className="flex items-center gap-2 min-w-0">
-                    <span className="truncate font-semibold">{a.app_name}</span>
-                    {a.started_at && <span className="cb-faint shrink-0 font-mono text-[10px]">{a.started_at}</span>}
+                    <span className="truncate font-semibold text-white">{a.app_name}</span>
+                    {a.started_at && <span className="cb-faint shrink-0 font-mono text-xs">{a.started_at}</span>}
                   </div>
-                  <div className="cb-faint truncate font-mono text-[11px]">{ipList.join(", ") || a.exe}</div>
+                  <div className="cb-faint truncate font-mono text-xs">{ipList.join(", ") || a.exe}</div>
                 </div>
                 <span className="shrink-0 font-semibold tabular-nums">{a.connection_count}</span>
               </div>
@@ -758,32 +755,58 @@ function CorbelOverview({
         transition={{ duration: 0.65, ease: EXPO, delay: 0.26 }}
       >
         <div className="mb-3 flex items-center justify-between">
-          <h2 className="text-[15px] font-semibold">Wi-Fi devices</h2>
+          <h2 className="text-base font-semibold">Connected Wi-Fi devices</h2>
           <button type="button" onClick={() => onSelectNav("wifi")} className="cb-muted text-xs font-semibold hover:underline cursor-pointer">
             Scan →
           </button>
         </div>
-        <div className="space-y-2 text-xs">
-          {devices.map((d: any) => (
-            <div key={d.ip} className="cb-well flex items-center justify-between gap-2 rounded-xl px-3 py-2">
-              <div className="min-w-0">
-                <div className="flex items-center gap-2 min-w-0">
-                  <span className="truncate font-semibold">{d.hostname || d.device_type || "Device"}</span>
-                  {d.started_at && <span className="cb-faint shrink-0 font-mono text-[10px]">{d.started_at}</span>}
+        <div className="space-y-2.5 text-sm">
+          {devices.map((d: any) => {
+            const label = d.is_self
+              ? `${d.hostname || "This Laptop"} (You)`
+              : d.is_gateway
+              ? "Wi-Fi Router"
+              : d.hostname && d.hostname !== "Unknown Manufacturer"
+              ? d.hostname
+              : d.device_type || "Connected Device";
+            const statusText = d.is_self
+              ? "This PC"
+              : d.is_gateway
+              ? "Router"
+              : d.trust_status === "UNKNOWN"
+              ? "Unknown"
+              : d.trust_status === "BLOCKED"
+              ? "Blocked"
+              : "Trusted";
+            return (
+              <div key={d.ip} className="cb-well flex items-center justify-between gap-3 rounded-xl px-3.5 py-2.5">
+                <div className="min-w-0">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <span className="truncate font-semibold text-white">{label}</span>
+                    {d.started_at && <span className="cb-faint shrink-0 font-mono text-xs">{d.started_at}</span>}
+                  </div>
+                  <div className="cb-faint truncate font-mono text-xs">
+                    {d.ip}{d.vendor && d.vendor !== label ? ` · ${d.vendor}` : ""}
+                  </div>
                 </div>
-                <div className="cb-faint truncate font-mono text-[11px]">{d.ip}</div>
+                <span
+                  className="shrink-0 rounded-full px-2.5 py-0.5 text-xs font-semibold"
+                  style={{
+                    background:
+                      d.trust_status === "UNKNOWN" || d.trust_status === "BLOCKED"
+                        ? "var(--cb-down-soft)"
+                        : "var(--cb-up-soft)",
+                    color:
+                      d.trust_status === "UNKNOWN" || d.trust_status === "BLOCKED"
+                        ? "var(--cb-down)"
+                        : "var(--cb-up)",
+                  }}
+                >
+                  {statusText}
+                </span>
               </div>
-              <span
-                className="shrink-0 rounded-full px-2 py-0.5 text-[10px] font-bold"
-                style={{
-                  background: d.trust_status === "UNKNOWN" ? "var(--cb-down-soft)" : "var(--cb-up-soft)",
-                  color: d.trust_status === "UNKNOWN" ? "var(--cb-down)" : "var(--cb-up)",
-                }}
-              >
-                {d.trust_status === "UNKNOWN" ? "Unknown" : "OK"}
-              </span>
-            </div>
-          ))}
+            );
+          })}
         </div>
       </motion.section>
 
@@ -794,12 +817,12 @@ function CorbelOverview({
         transition={{ duration: 0.65, ease: EXPO, delay: 0.3 }}
       >
         <div className="mb-3 flex items-center justify-between">
-          <h2 className="text-[15px] font-semibold">Latest AI verdicts</h2>
+          <h2 className="text-base font-semibold">Latest AI verdicts</h2>
           <span className="cb-faint text-xs">{verdicts.length} scored</span>
         </div>
-        <div className="space-y-2 text-xs">
+        <div className="space-y-2.5 text-sm">
           {verdicts.length === 0 && (
-            <div className="cb-faint py-6 text-center">Press Start Live Scan to score live traffic.</div>
+            <div className="cb-faint py-6 text-center text-sm">Press Start Live Scan to score live traffic.</div>
           )}
           {verdicts.slice(0, 6).map((v) => {
             const bad = v.decision === "ANOMALOUS";
@@ -818,7 +841,7 @@ function CorbelOverview({
                 key={v.id}
                 type="button"
                 onClick={() => bad && onSelectNav("alerts")}
-                className={`cb-well flex w-full items-center justify-between gap-2 rounded-xl px-3 py-2 text-left transition-colors ${
+                className={`cb-well flex w-full items-center justify-between gap-2 rounded-xl px-3.5 py-2.5 text-left transition-colors ${
                   bad ? "cursor-pointer hover:bg-rose-500/15" : "cursor-default"
                 }`}
               >
@@ -827,11 +850,11 @@ function CorbelOverview({
                     <span className="truncate font-semibold" style={{ color: bad ? "var(--cb-down)" : "var(--cb-up)" }}>
                       {title}
                     </span>
-                    {t && <span className="cb-faint shrink-0 font-mono text-[10px]">{t}</span>}
+                    {t && <span className="cb-faint shrink-0 font-mono text-xs">{t}</span>}
                   </div>
-                  <div className="cb-faint truncate font-mono text-[11px]">{targetName}</div>
+                  <div className="cb-faint truncate font-mono text-xs">{targetName}</div>
                 </div>
-                <span className="shrink-0 font-mono text-[11px] font-semibold">{Math.round((v.anomaly_score || 0) * 100)}%</span>
+                <span className="shrink-0 font-mono text-xs font-semibold">{Math.round((v.anomaly_score || 0) * 100)}%</span>
               </button>
             );
           })}
@@ -938,31 +961,31 @@ export function CorbelNexusShell({
             <motion.nav
               aria-label="Navigation"
               data-cb-bell=""
-              className="relative flex gap-1 rounded-full bg-[var(--cb-dock)] p-1.5 text-[var(--cb-on-dock)] shadow-[0_20px_40px_-18px_rgba(10,20,30,.5)] lg:flex-col lg:p-2 backdrop-blur-md"
+              className="relative flex gap-1.5 rounded-full bg-[var(--cb-dock)] p-2 text-[var(--cb-on-dock)] shadow-[0_20px_40px_-18px_rgba(10,20,30,.5)] lg:flex-col lg:p-2.5 backdrop-blur-md"
               initial={{ opacity: 0, scale: 0.92 }}
               animate={{ opacity: 1, scale: 1 }}
               transition={{ duration: 0.6, ease: EXPO }}
             >
               <button type="button" onClick={() => onSelectNav("dashboard")} aria-current={activeNav === "dashboard" ? "page" : undefined} className="cb-dock-btn">
-                <LayoutGrid size={18} />
+                <LayoutGrid size={22} />
                 <span className="cb-tipr">Overview</span>
               </button>
               <button type="button" onClick={() => onSelectNav("traffic")} aria-current={activeNav === "traffic" ? "page" : undefined} className="cb-dock-btn">
-                <Radio size={18} />
+                <Radio size={22} />
                 <span className="cb-tipr">Live Apps &amp; Scan</span>
               </button>
               <button type="button" onClick={() => onSelectNav("wifi")} aria-current={activeNav === "wifi" ? "page" : undefined} className="cb-dock-btn">
-                <Wifi size={18} />
-                {unknownWifiCount > 0 && <span className="absolute right-[9px] top-[9px] h-2 w-2 rounded-full bg-amber-300" />}
+                <Wifi size={22} />
+                {unknownWifiCount > 0 && <span className="absolute right-[10px] top-[10px] h-2.5 w-2.5 rounded-full bg-amber-300" />}
                 <span className="cb-tipr">Wi-Fi Devices</span>
               </button>
               <button type="button" onClick={() => onSelectNav("alerts")} aria-current={activeNav === "alerts" ? "page" : undefined} className="cb-dock-btn">
-                <ShieldAlert size={18} />
-                {alertsCount > 0 && <span className="absolute right-[9px] top-[9px] h-2 w-2 rounded-full bg-rose-400" />}
+                <ShieldAlert size={22} />
+                {alertsCount > 0 && <span className="absolute right-[10px] top-[10px] h-2.5 w-2.5 rounded-full bg-rose-400" />}
                 <span className="cb-tipr">Alerts ({alertsCount})</span>
               </button>
               <button type="button" onClick={() => onSelectNav("about")} aria-current={activeNav === "about" ? "page" : undefined} className="cb-dock-btn">
-                <Info size={18} />
+                <Info size={22} />
                 <span className="cb-tipr">About</span>
               </button>
 
@@ -973,14 +996,14 @@ export function CorbelNexusShell({
                 onClick={() => setBell((b) => !b)}
                 className="cb-dock-btn"
               >
-                <Bell size={18} />
-                {alertsCount > 0 && <span className="absolute right-[10px] top-[10px] h-2 w-2 rounded-full bg-rose-400" />}
+                <Bell size={22} />
+                {alertsCount > 0 && <span className="absolute right-[10px] top-[10px] h-2.5 w-2.5 rounded-full bg-rose-400" />}
                 <span className="cb-tipr">Live Alerts ({alertsCount})</span>
               </button>
 
               {onSwitchProfile && (
                 <button type="button" onClick={onSwitchProfile} className="cb-dock-btn">
-                  <UserCheck size={18} />
+                  <UserCheck size={22} />
                   <span className="cb-tipr">Switch Profile</span>
                 </button>
               )}
@@ -1038,9 +1061,10 @@ export function CorbelNexusShell({
             </motion.nav>
           </div>
 
-          {/* Main Full-Width Content (No Top Nav Bar) */}
-          <main className="cb-scroll min-w-0 flex-1 px-4 pb-28 pt-5 sm:px-6 lg:overflow-y-auto lg:pb-8 lg:pl-[88px] lg:pr-6 lg:pt-6">
-            <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
+          {/* Main Centered Balanced-Width Content */}
+          <main className="cb-scroll min-w-0 flex-1 px-5 pb-28 pt-6 sm:px-8 lg:overflow-y-auto lg:pb-10 lg:pl-[112px] lg:pr-8 lg:pt-7">
+            <div className="mx-auto w-full max-w-[1360px]">
+              <div className="mb-6 flex flex-wrap items-center justify-between gap-4">
               <div className="min-w-0">
                 <RiseTitle text={PAGE_TITLES[activeNav] || "Overview"} />
                 <div className="cb-muted truncate text-xs">
@@ -1101,6 +1125,7 @@ export function CorbelNexusShell({
                 )}
               </motion.div>
             </AnimatePresence>
+            </div>
           </main>
         </div>
       </div>

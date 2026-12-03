@@ -680,9 +680,23 @@ class RealtimeDetectionService:
                     )
                     anomalies_to_insert.append(anomaly_rec)
 
-                    # Phase 11 + 15: Real Alert Management with Trusted IP suppression & Classification
+                    # Phase 11 + 15: Real Alert Management with Trusted IP, Broadcast & Cloud CDN suppression
                     is_trusted_pair = (ev.source_ip in trusted_ips) or (ev.destination_ip in trusted_ips)
-                    if ev.source_type == "LIVE" and eid not in existing_alert_event_ids and not is_trusted_pair:
+                    is_broadcast_noise = (
+                        str(ev.destination_ip).startswith(("224.", "239.", "255.", "ff02:", "fe80:"))
+                        or str(ev.source_ip).startswith(("fe80:", "ff02:"))
+                        or getattr(ev, "destination_port", 0) in (5353, 1900, 137, 138, 5355)
+                    )
+                    src_rep = threat_intel_service.enrich_ip(ev.source_ip, resolve_dns=False).get("reputation")
+                    dst_rep = threat_intel_service.enrich_ip(ev.destination_ip, resolve_dns=False).get("reputation")
+                    is_trusted_cloud = (src_rep == "TRUSTED") or (dst_rep == "TRUSTED")
+                    if (
+                        ev.source_type == "LIVE"
+                        and eid not in existing_alert_event_ids
+                        and not is_trusted_pair
+                        and not is_broadcast_noise
+                        and not is_trusted_cloud
+                    ):
                         sev = calculate_severity(score, self.threshold_value)
                         alert_rec = Alert(
                             id=str(uuid.uuid4()),
